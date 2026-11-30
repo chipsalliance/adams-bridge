@@ -10,6 +10,7 @@ targets:
       - $COMPILE_ROOT/rtl/abr_prim_cipher_pkg.sv
       - $COMPILE_ROOT/rtl/abr_prim_pkg.sv
       - $COMPILE_ROOT/rtl/abr_prim_sparse_fsm_pkg.sv
+      - $COMPILE_ROOT/rtl/abr_prim_trivium_pkg.sv
   tb:
     directories: [$COMPILE_ROOT/rtl]
     files:
@@ -18,6 +19,7 @@ targets:
       - $COMPILE_ROOT/rtl/abr_prim_cipher_pkg.sv
       - $COMPILE_ROOT/rtl/abr_prim_pkg.sv
       - $COMPILE_ROOT/rtl/abr_prim_sparse_fsm_pkg.sv
+      - $COMPILE_ROOT/rtl/abr_prim_trivium_pkg.sv
 ---
 provides: [abr_prim]
 schema_version: 2.4.0
@@ -29,6 +31,7 @@ targets:
     directories: [$COMPILE_ROOT/rtl]
     files:
       - $COMPILE_ROOT/rtl/abr_prim_lfsr.sv
+      - $COMPILE_ROOT/rtl/abr_prim_trivium.sv
       - $COMPILE_ROOT/rtl/abr_prim_sec_anchor_buf.sv
       - $COMPILE_ROOT/rtl/abr_prim_count.sv
       - $COMPILE_ROOT/rtl/abr_prim_sparse_fsm_flop.sv

@@ -2229,31 +2229,40 @@ Shares are produced at every point where secret data enters the memory subsystem
 
 ### Dual-NTT execution
 
-The top-level random sources are banks of 64-bit `FIB_XNOR` LFSRs. Each of the
+The NTT random sources are banks of 64-bit `FIB_XNOR` LFSRs. Each of the
 two NTT random streams uses two instances (128 state bits), supplying bits
-`[95:0]` to the coefficient splitter and `[101:96]` to shuffling. With SHA3
-masking enabled, thirteen further instances provide the 800 DOM bits and one
-auxiliary bit, and a separate instance provides the 64-bit message mask. All
-instances remain free-running; the DOM bank retains its neighboring-instance
-entropy coupling.
+`[95:0]` to the coefficient splitter and `[101:96]` to shuffling.
+
+With SHA3 masking enabled, the masked Keccak core draws its randomness from
+three free-running Trivium stream ciphers
+([`abr_prim_trivium`](../src/abr_prim/rtl/abr_prim_trivium.sv)), each seeded with
+its full 288-bit state and producing 289 keystream bits per cycle. The 867-bit
+keystream is registered and split into disjoint slices: 800 DOM multiplier
+bits, one auxiliary bit, and the 64-bit message mask (two bits are unused).
+Every cycle delivers fresh, non-overlapping keystream to all three consumers.
 
 Every reseed prologue, including signing retries and the ML-KEM entry points,
 keeps the existing two SHAKE256 derivations of `entropy || counter` before
-loading the LFSRs together. The free-running counter changes between
+loading the LFSRs and Trivium instances together. The free-running counter changes between
 derivations. Pass 1 refreshes the 512-bit entropy pool (bits `[511:0]`) and
 supplies the 256 NTT seed bits (`[767:512]`); pass 2, keyed by the refreshed
-pool, supplies the 832 DOM seed bits (`[831:0]`) and the 64-bit message seed
-(`[895:832]`). Only rate bits are consumed, and no output bit is shared between
-destinations. A bank of LFSRs is not a cryptographic random-number generator;
-this change does not by itself establish side-channel resistance.
+pool, supplies the 864 Trivium state seed bits (`[863:0]`). Only rate bits are
+consumed, and no output bit is shared between destinations. An all-zero
+Trivium seed is replaced by the instance's distinct reset state. These
+generators do not by themselves establish side-channel resistance.
 
 The focused [`abr_lfsr_tb`](../src/abr_top/tb/abr_lfsr_tb.sv) testbench checks
 the 64-bit recurrence, reset/hold/reseed/lockup behavior, seed budget, and all
-six reseed prologues. Its standalone file list is `src/abr_top/config/abr_lfsr_tb.vf`.
-Runtime `+LFSR_FAULT=actual`, `expected`, `missing`, or `unknown` deliberately
-corrupts one checked channel; each control must fail the same checker.
-Top-level assertions additionally check bank widths, seed routing, and seed
-readiness during normal UVM ML-DSA/ML-KEM regressions.
+six reseed prologues. It also checks the Trivium instance configuration against
+an independent bit-serial reference written from the specification, which is
+itself checked against the specification's known-answer vector (set 1, vector
+0), across reset, full-state reseeds and lockup recovery. Its standalone file
+list is `src/abr_top/config/abr_lfsr_tb.vf`. Runtime `+LFSR_FAULT=actual`,
+`expected`, `missing`, or `unknown`, and `+PRNG_FAULT=` with the same values or
+`kat`, deliberately corrupt one checked channel; each control must fail the
+same checker. Top-level assertions additionally check widths, seed routing,
+Trivium seed loading and per-cycle freshness, and seed readiness during normal
+UVM ML-DSA/ML-KEM regressions.
 
 When `MASKING_EN = 1`, [`abr_top.sv`](../src/abr_top/rtl/abr_top.sv) instantiates `ABR_NUM_NTT = 2` identical NTT engines:
 
