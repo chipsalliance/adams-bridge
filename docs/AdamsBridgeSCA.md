@@ -7,15 +7,13 @@
 <div style="page-break-after: always"></div>
 
 
-**Note:** This document will be updated soon and will include the countermeasure implementation details.
-
-See NIST FIPS 204 document for the pseudo codes and symbols. 
+See NIST FIPS 204 (ML-DSA) and NIST FIPS 203 (ML-KEM) for the pseudocode and notation.
 
 # Threat Model for Securing Adams Bridge Against Side-Channel Attacks
 
 ## Introduction
 
-In this threat model, the document outlines the potential vulnerabilities and the measures taken to secure the hardware implementation of the Crystal Dilithium post-quantum cryptographic algorithm against side-channel attacks. The document distinguishes between profiled and non-profiled attacks, identify the private and secret key values, and separate timing side-channel attacks from other physical attacks such as power, EM, and acoustic attacks. This model specifically addresses the operations involved in key generation and signature generation, excluding the verification routine which does not involve secret data processing.
+This document outlines the side-channel threats and countermeasures for the hardware implementations of ML-DSA and ML-KEM in Adams Bridge. It distinguishes between profiled and non-profiled attacks, identifies secret keys and sensitive intermediate values, and separates timing side-channel attacks from other physical attacks such as power, EM, and acoustic attacks. For ML-DSA, the model covers key generation and signature generation, excluding signature verification, which does not process secret keys. For ML-KEM, the model covers secret-key processing during key generation and decapsulation, subject to the decapsulation usage model described below.
 
 ## Attack Vectors
 
@@ -35,7 +33,7 @@ Targets: Direct extraction of private or secret values from real-time observatio
 
 **Note**: *Non-profiled attacks are considered more powerful than profiled attacks since they can eliminate the effect of noise. The success rate is a matter of the number of collected traces rather than solely relying on platform conditions, and therefore their countermeasures are more limited and expensive*
 
-**Note**: *This threat model covers the side-channel attack vectors for the deterministic version of Crystal Dilithium post-quantum cryptographic algorithm. Since the deterministic version covers all profiled and non-profiled attack vectors of hedged, this threat model covers superset of the hedged version of Crystal Dilithium post-quantum cryptographic algorithm. For simplicity, this document illustrates the main difference between hedged and deterministic version of the algorithm as given by: the hedged version generates Ro prime with a fresh randomness for each signature. As a result, the private intermediate values derived from this randomness are not considered for non-profiled attack.*
+**Note**: *Adams Bridge supports both hedged and deterministic ML-DSA signing; Caliptra uses deterministic signing. This threat model covers the side-channel attack vectors for the deterministic version of ML-DSA. Since the deterministic version covers all profiled and non-profiled attack vectors of hedged, this threat model covers a superset of the hedged version of ML-DSA. For simplicity, this document illustrates the main difference between hedged and deterministic versions of the algorithm as given by: the hedged version generates Ro prime with fresh randomness for each signature. As a result, the private intermediate values derived from this randomness are not considered for non-profiled attack. ML-KEM is covered separately, subject to the decapsulation usage model described below.*
 
 ## Private and Secret Values
 
@@ -63,9 +61,9 @@ Private values include intermediate variables that can provide information about
 
 **Objective**: Ensure no variation in timing of any externally visible events that could reveal private values.
 
-**Approach**: Implement constant-time execution for operations involving private values, while allowing non-constant time execution for other operations that do not involve private values.
+**Approach**: Implement constant-time execution for operations involving private values, while allowing non-constant-time execution for other operations that do not involve private values, as permitted by the applicable FIPS specification.
 
-## Key Generation
+## ML-DSA Key Generation
 
 ### Timing Side-Channel Attack Mitigation
 
@@ -75,7 +73,7 @@ The key generation implementation does not have any operations whose execution t
 
 The key generation operation does not have a non-profiled attack vector since its nature is inherently secure against CPA-style attacks. This is because non-profiled attacks require multiple traces captured while constant secret or private values are being processed. Additionally, the attacker needs to either control or observe different inputs or outputs such that the side-channel measurement can be differentiated. Although key generation can be executed multiple times to satisfy the first condition of CPA, the second condition is not satisfied because each execution works with the same inputs and generates the same output. If the attacker needs to satisfy the second condition and feed the key generation with different inputs, this condition dissatisfies the first condition of CPA since the secret changes for each different input.
 
-## Signature Generation
+## ML-DSA Signature Generation
 
 ### Timing Side-Channel Attack Mitigation
 
@@ -153,24 +151,6 @@ Consistent with FIPS 203 implicit rejection, the hardware neither tracks key reu
 | Timing Side-Channel Attacks | All operations in key generation and signature generation. | Constant-time execution for operations involving private values; ensure no timing variations. |
 
 
-## Legacy Empirical Validation (v1.0)
-
-Version 1.0 presents TVLA results only for the case where the shuffling countermeasure is enabled. The results show that the shuffling countermeasure reduces the t-score by 100x compared to the unprotected design. However, leakage is still observed after 55K captured traces.
-
-### Experiment Setup:
-- **Target Physical Device**: CW310 Bergen Board with Kintex K410T FPGA, executing the hardware design for side-channel evaluation. The FPGA board has a designated SMA port that provides the power drop across a shunt resistor.
-- **Oscilloscope**: PicoScope 6428E-D, capable of capturing up to 10 GS/s.
-- **FPGA Operating Frequency**: 10 MHz.
-- **Oscilloscope Sampling Frequency**: 156 MHz.
-
-<!-- **Figure 1**: NTT and Point-wise multiplication TVLA results for 54,000 traces, showing leakage after 55,000 traces.
-
-![](./images/NTT_shuf_tvla_54K_1st_order.png)
-
-Although Version 1.0 includes masking countermeasures, this report does not present TVLA results for masking countermeasures. These results will be provided in future releases. -->
-
-
-
 # Side-Channel Analysis (SCA) — TVLA Results for ML-KEM & ML-DSA
 
 ## Adams Bridge v3.0 Evaluation
@@ -196,7 +176,7 @@ Fixed-versus-random TVLA compares two populations of measured traces acquired wi
 
 ### Evaluated Configurations
 
-**Unprotected baseline:** Masking, shuffling, and the pseudorandom number generator (PRNG) are disabled. This configuration establishes whether the evaluated datapath exhibits detectable first-order leakage.
+**Unmasked baseline:** Masking is disabled. This configuration evaluates first-order leakage without masking.
 
 **Protected implementation:** Masking and shuffling are enabled, with randomness provided by the on-chip PRNG. The protected evaluation covers NTT, INTT, PWM, PWA, and KECCAK operations for ML-DSA and includes corresponding protected arithmetic-operation figures for ML-KEM.
 
@@ -204,7 +184,7 @@ The protected ML-DSA flow additionally uses two independently shuffled NTT engin
 
 ### Unprotected ML-DSA Baseline
 
-The unprotected ML-DSA implementation is evaluated using **100,000 power traces**. With masking, shuffling, and PRNG disabled, the evaluated arithmetic operations exhibit t-scores substantially beyond the ±4.5 threshold. NTT shows repeated leakage peaks across execution; INTT exhibits pronounced positive and negative excursions; and PWM and PWA reach t-scores of approximately **300**. The unprotected KECCAK measurement also exhibits statistically significant first-order differences.
+The unmasked ML-DSA implementation is evaluated using **100,000 power traces**. With masking disabled, the evaluated arithmetic operations exhibit t-scores substantially beyond the ±4.5 threshold. NTT shows repeated leakage peaks across execution; INTT exhibits pronounced positive and negative excursions; and PWM and PWA reach t-scores of approximately **300**. The unprotected KECCAK measurement also exhibits statistically significant first-order differences.
 
 | Operation | Observation | Traces |
 | --- | --- | ---: |
