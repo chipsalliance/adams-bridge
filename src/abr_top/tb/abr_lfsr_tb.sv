@@ -47,6 +47,11 @@ module abr_lfsr_tb;
   int prng_samples = 0;
   int kat_checks = 0;
   string prng_fault = "";
+  bit keyiv_seed_en = 0;
+  bit keyiv_seed_ack = 1;
+  logic keyiv_seed_req, keyiv_seed_done, keyiv_err;
+  logic [63:0] keyiv_key;
+  int keyiv_checks = 0;
 
   always #5 clk = !clk;
 
@@ -71,6 +76,17 @@ module abr_lfsr_tb;
     .seed_en_i(prng_seed_en), .seed_done_o(), .seed_req_o(), .seed_ack_i(1'b1),
     .seed_key_i('0), .seed_iv_i('0), .seed_state_full_i(prng_seed),
     .seed_state_partial_i('0), .key_o(prng_key), .err_o(prng_err)
+  );
+
+  abr_prim_trivium #(
+    .SeedType(abr_prim_trivium_pkg::SeedTypeKeyIv)
+  ) keyiv_prng (
+    .clk_i(clk), .rst_b(rst_b),
+    .en_i(1'b0), .allow_lockup_i(1'b0),
+    .seed_en_i(keyiv_seed_en), .seed_done_o(keyiv_seed_done),
+    .seed_req_o(keyiv_seed_req), .seed_ack_i(keyiv_seed_ack),
+    .seed_key_i(80'b1 << 72), .seed_iv_i('0), .seed_state_full_i('0),
+    .seed_state_partial_i('0), .key_o(keyiv_key), .err_o(keyiv_err)
   );
 
   abr_seq seq (.clk(clk), .en_i(1'b1), .addr_i(addr), .data_o(instr));
@@ -140,6 +156,50 @@ module abr_lfsr_tb;
     if (prng_fault == "kat") z[0] = ~z[0];
     if (z !== TriviumKatZ) $fatal(1, "Trivium reference fails the specification KAT");
     kat_checks++;
+  endtask
+
+  task automatic check_key_iv(input int ack_delay);
+    @(negedge clk);
+    keyiv_seed_en = 1;
+    keyiv_seed_ack = (ack_delay == 0);
+    #1;
+    if ({keyiv_seed_req, keyiv_seed_done, keyiv_err} !== 3'b100)
+      $fatal(1, "Key/IV seed request not asserted");
+    keyiv_checks++;
+    @(posedge clk);
+    @(negedge clk);
+    keyiv_seed_en = 0;
+    if (ack_delay != 0) begin
+      repeat (ack_delay) begin
+        #1;
+        if ({keyiv_seed_req, keyiv_seed_done, keyiv_err} !== 3'b100)
+          $fatal(1, "Key/IV seed request not retained until acknowledgement");
+        keyiv_checks++;
+        @(posedge clk);
+        @(negedge clk);
+      end
+      keyiv_seed_ack = 1;
+      @(posedge clk);
+      @(negedge clk);
+    end
+    // At the default 64-bit width, 18 updates perform the required 1152 initialization steps.
+    for (int update = 0; update < 18; update++) begin
+      #1;
+      if ({keyiv_seed_req, keyiv_seed_done, keyiv_err} !== {1'b0, (update == 17), 1'b0})
+        $fatal(1, "Key/IV initialization handshake mismatch at update %0d", update);
+      keyiv_checks++;
+      @(posedge clk);
+      @(negedge clk);
+    end
+    repeat (2) begin
+      #1;
+      if ({keyiv_seed_req, keyiv_seed_done, keyiv_err} !== 3'b000 ||
+          keyiv_key !== TriviumKatZ[63:0])
+        $fatal(1, "Key/IV initialization did not finish with the specification KAT");
+      keyiv_checks++;
+      @(posedge clk);
+      @(negedge clk);
+    end
   endtask
 
   task automatic check_prng(input logic [KECCAK_PRNG_OUT_W-1:0] expected, input logic expected_err);
@@ -255,6 +315,9 @@ module abr_lfsr_tb;
       end
     end
 
+    check_key_iv(0);
+    check_key_iv(3);
+
     check_prologue(MLDSA_KG_S);
     check_prologue(MLDSA_SIGN_S);
     check_prologue(MLDSA_SIGN_LFSR_S);
@@ -285,11 +348,12 @@ module abr_lfsr_tb;
         check_state(expected);
       end
     end
-    if (state_checks != 1290 || rom_checks != 30 || prng_checks != 324 || kat_checks != 1)
-      $fatal(1, "Incomplete checks: state=%0d/1290 ROM=%0d/30 PRNG=%0d/324 KAT=%0d/1",
-             state_checks, rom_checks, prng_checks, kat_checks);
-    $display("LFSR64 completed: state_checks=%0d rom_checks=%0d prng_checks=%0d kat_checks=%0d",
-             state_checks, rom_checks, prng_checks, kat_checks);
+    if (state_checks != 1290 || rom_checks != 30 || prng_checks != 324 || kat_checks != 1 ||
+        keyiv_checks != 45)
+      $fatal(1, "Incomplete checks: state=%0d/1290 ROM=%0d/30 PRNG=%0d/324 KAT=%0d/1 KEYIV=%0d/45",
+             state_checks, rom_checks, prng_checks, kat_checks, keyiv_checks);
+    $display("LFSR64 completed: state_checks=%0d rom_checks=%0d prng_checks=%0d kat_checks=%0d keyiv_checks=%0d",
+             state_checks, rom_checks, prng_checks, kat_checks, keyiv_checks);
     $display("* TESTCASE PASSED");
     $finish;
   end
