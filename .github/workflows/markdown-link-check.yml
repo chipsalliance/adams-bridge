@@ -1,0 +1,149 @@
+# docs: https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions
+
+# Checks the links in the repository's Markdown files with markdown-link-check
+# (https://github.com/tcort/markdown-link-check): links to repository files,
+# links to #sections, and links to websites. A dead link fails the job, and the
+# job summary lists the dead links by file.
+#
+# What gets checked:
+#   - Pull requests: website links in the Markdown files that the PR adds or
+#     changes, and repository-file and #section links in every checked
+#     Markdown file. A PR that changes this workflow or mlc_config.json gets
+#     the full check.
+#   - Pushes to main, the weekly schedule and manual runs: every link in every
+#     checked Markdown file. The weekly run catches websites that disappear.
+#   - Markdown files matching MLC_EXCLUDE (docs copied from other projects)
+#     are not checked.
+#
+# Limitations and workarounds:
+#   - #section links are checked only within the same file. For a link such as
+#     other.md#section, the check only confirms that other.md exists.
+#   - A website that is down for a while fails the check. Re-run the job later.
+#   - To skip a link that works but fails here (for example, a website that
+#     blocks automated requests), add a pattern to "ignorePatterns" in
+#     mlc_config.json, or put <!-- markdown-link-check-disable-next-line -->
+#     on the line before the link.
+#
+# To run the full check locally from the repository root (needs Node.js):
+#   npm install -g markdown-link-check@3.15.0
+#   git ls-files -z '*.md' | xargs -0 markdown-link-check -q -c .github/workflows/mlc_config.json
+name: Markdown Link Check
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 13 * * 1'  # Mondays at 13:00 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request cancels the older run. Runs on main are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  markdown-link-check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      MLC_VERSION: 3.15.0
+      MLC_CONFIG: .github/workflows/mlc_config.json
+      # Extended regex of Markdown file paths not to check. '^$' checks every file.
+      MLC_EXCLUDE: '^$'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: 'true'  # so that links into submodules resolve
+          fetch-depth: 2      # for a PR, its merge commit and the base, to list the changed files
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install markdown-link-check
+        run: npm install -g --no-audit --no-fund "markdown-link-check@$MLC_VERSION"
+
+      - name: Check links
+        shell: bash
+        run: |
+          summary() { printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"; }
+
+          # check <config> <label> <file>...
+          # Checks the files and adds the result to the job summary. Returns non-zero on dead links.
+          check() {
+            local config=$1 label=$2 log="$RUNNER_TEMP/mlc.log" dead
+            shift 2
+            echo "== $label"
+            markdown-link-check -q -c "$config" "$@" 2>&1 | tee "$log"
+            local status=${PIPESTATUS[0]}
+            dead=$(grep -c '✖' "$log")
+            if [ "$dead" -gt 0 ]; then
+              summary "### ❌ $label: $dead dead link(s)" '```text' \
+                "$(sed -n -e 's/^ *ERROR: \(.*\) found in \(.*\) !$/\2: \1/p' -e 's/^ *\(\[✖\].*\)/  \1/p' "$log")" '```'
+            elif [ "$status" -ne 0 ]; then
+              summary "### ❌ $label: markdown-link-check failed. See the job log."
+            else
+              echo 'No dead links.'
+              summary "### ✅ $label: no dead links"
+            fi
+            return "$status"
+          }
+
+          summary '## Markdown link check'
+          mapfile -d '' -t all < <(git ls-files -z -- '*.md' | grep -z -v -E "$MLC_EXCLUDE")
+          if [ "${#all[@]}" -eq 0 ]; then
+            echo 'No Markdown files to check.'
+            summary 'No Markdown files to check.'
+            exit 0
+          fi
+
+          full=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse -q --verify 'HEAD^1' > /dev/null; then
+            # HEAD is the PR merged into its base branch, and HEAD^1 is the base branch.
+            mapfile -d '' -t changed_files < <(git diff -z --name-only --diff-filter=d 'HEAD^1' HEAD)
+            full=false
+            for f in "${changed_files[@]}"; do
+              case "$f" in
+                "$MLC_CONFIG" | .github/workflows/markdown-link-check.yml) full=true ;;
+              esac
+            done
+          fi
+
+          rc=0
+          if $full; then
+            check "$MLC_CONFIG" "All links in ${#all[@]} files" "${all[@]}" || rc=1
+          else
+            summary 'Website links are checked only in the files this PR changes. The weekly run checks them all.'
+            declare -A is_changed=()
+            for f in "${changed_files[@]}"; do is_changed["$f"]=1; done
+            changed=() others=()
+            for f in "${all[@]}"; do
+              if [ -n "${is_changed["$f"]-}" ]; then changed+=("$f"); else others+=("$f"); fi
+            done
+            if [ "${#changed[@]}" -gt 0 ]; then
+              check "$MLC_CONFIG" "All links in ${#changed[@]} changed file(s)" "${changed[@]}" || rc=1
+            fi
+            if [ "${#others[@]}" -gt 0 ]; then
+              jq '.ignorePatterns = ((.ignorePatterns // []) + [{"pattern": "^(https?|ftp)://"}])' \
+                "$MLC_CONFIG" > "$RUNNER_TEMP/mlc_no_websites.json"
+              check "$RUNNER_TEMP/mlc_no_websites.json" \
+                "Repository-file and #section links in ${#others[@]} other file(s)" "${others[@]}" || rc=1
+            fi
+          fi
+
+          if [ "$rc" -ne 0 ]; then
+            # shellcheck disable=SC2016  # the backticks are Markdown formatting
+            summary '' \
+              'Status 400: the linked file is not in the repository.' \
+              'Status 404 on a `#...` link: the file has no heading or anchor with that ID. Heading IDs are lowercase, with spaces replaced by `-`.' \
+              'Status 0: the website did not respond. Other codes are HTTP status codes from the website.' \
+              'To skip a link that works but fails here, see the comments at the top of `.github/workflows/markdown-link-check.yml`.'
+          fi
+          exit "$rc"
