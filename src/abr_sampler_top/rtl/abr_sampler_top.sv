@@ -285,7 +285,7 @@ module abr_sampler_top
       ABR_SAMPLE_IN_BALL: begin
         mode = abr_sha3_pkg::Shake;
         strength = abr_sha3_pkg::L256;
-        zeroize_sib_mem = sampler_start_i;
+        zeroize_sib_mem |= sampler_start_i;
         sampler_done = sib_done;
         zeroize_sib |= sampler_done;
         zeroize_sha3 |= sampler_done;
@@ -798,6 +798,12 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
   `ABR_ASSERT_MUTEX(ERR_SAMPLER_O_MUTEX, {sampler_ntt_dv_o,sampler_mem_dv_o,sampler_state_dv_o}, clk, !rst_b)
 
   `ABR_ASSERT_NEVER(ERR_SIBMEM_ACCESS, (sib_mem_rd_req_i.rd_wr_en == RW_READ) && |sib_mem_cs, clk, !rst_b)
+
+  // Zeroize must reach every sub-block clear, whatever the sampler mode.
+  `ABR_ASSERT(ERR_SAMPLER_ZEROIZE_PROPAGATION,
+      zeroize |-> (zeroize_rejb && zeroize_mldsa_rejs && zeroize_mlkem_rejs && zeroize_exp_mask &&
+                   zeroize_sib && zeroize_sib_mem && zeroize_sha3 && zeroize_cbd && zeroize_piso),
+      clk, !rst_b)
 
   `ABR_ASSERT_KNOWN(ERR_SAMPLER_FSM_X, sampler_fsm_ps, clk, !rst_b)
   `ABR_ASSERT_KNOWN(ERR_SAMPLER_MODE_X, sampler_mode_i, clk, !rst_b)
