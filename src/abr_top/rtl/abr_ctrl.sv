@@ -174,8 +174,8 @@ module abr_ctrl
   output logic decompress_api_rd_data_valid_o,
 
   output logic lfsr_enable_o,
-  // Aggregated LFSR seed: NTT seeds plus (when SHA3 masking is enabled) the
-  // masked-Keccak DOM and message-mask LFSR seeds. All fields are carved from
+  // Aggregated PRNG seed: NTT LFSR seeds plus (when SHA3 masking is enabled)
+  // the masked-Keccak Trivium state seeds. All fields are carved from
   // currently-unused upper SHAKE-squeeze bits and are mutually disjoint.
   output abr_lfsr_seed_t lfsr_seed_o,
 

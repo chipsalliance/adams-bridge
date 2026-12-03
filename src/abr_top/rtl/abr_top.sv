@@ -620,7 +620,8 @@ logic [MsgWidth-1:0] msg_data_i[Sha3Share];
 generate
   if (SHA3_MASKING_EN) begin : decomp_mask_tie_off
     // Message-share splitter: for masked operations the incoming single-share
-    // plaintext is split into two Boolean shares using an LFSR mask
+    // plaintext is split into two Boolean shares using the Trivium
+    // message-mask slice (keccak_msg_mask).
     // Public (unmasked) operations pass through with share1 tied to zero.
     logic [MsgWidth-1:0] msg_plain;
     logic [MsgWidth-1:0] msg_masked;
@@ -680,8 +681,8 @@ sampler_top_inst
   .rand_i(splitter_rand[0]),
 
   // Dedicated masked-Keccak randomness (DOM multipliers). The sequencer always
-  // seeds the LFSR bank before issuing a masked SHA3 op, and the full-width bank
-  // refreshes every cycle, so randomness is always valid.
+  // seeds the Trivium PRNGs before issuing a masked SHA3 op, and the registered
+  // keystream refreshes every cycle, so randomness is always valid.
   .keccak_rand_valid_i(1'b1),
   .keccak_rand_early_i(1'b1),
   .keccak_rand_data_i(keccak_dom_rand),
