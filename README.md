@@ -15,7 +15,9 @@ limitations under the License.*_<BR>
 
 # **Adam's Bridge Hands-On Guide** #
 ## **Post-Quantum Cryptography IP Core**
-_*Last Update: 2026/11/09*_
+_*Last Update: 2026/12/03*_
+
+[![Markdown Link Check](https://github.com/chipsalliance/adams-bridge/actions/workflows/markdown-link-check.yml/badge.svg?branch=main)](https://github.com/chipsalliance/adams-bridge/actions/workflows/markdown-link-check.yml)
 
 ## **Release Consumption and Integration** ##
 Prior official releases are available at: https://github.com/chipsalliance/adams-bridge/releases<br>

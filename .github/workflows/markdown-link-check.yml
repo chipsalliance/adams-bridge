@@ -18,7 +18,10 @@
 # Limitations and workarounds:
 #   - #section links are checked only within the same file. For a link such as
 #     other.md#section, the check only confirms that other.md exists.
-#   - A website that is down for a while fails the check. Re-run the job later.
+#   - A website that does not respond, or answers with a 5xx status, may be
+#     down only briefly, so its file is checked again after 1 minute and, if
+#     needed, after 2 more minutes. A website that is down for longer fails the
+#     check. Re-run the job later.
 #   - To skip a link that works but fails here (for example, a website that
 #     blocks automated requests), add a pattern to "ignorePatterns" in
 #     mlc_config.json, or put <!-- markdown-link-check-disable-next-line -->
@@ -77,21 +80,35 @@ jobs:
 
           # check <config> <label> <file>...
           # Checks the files and adds the result to the job summary. Returns non-zero on dead links.
+          # In quiet mode, markdown-link-check prints only an "ERROR: <n> dead links found in <file> !"
+          # line per file and a "[<mark>] <link> <arrow> Status: <code>" line per dead link.
+          # A website that did not respond (status 0) or had a server error (5xx) may be down only
+          # briefly, so the files with dead links are checked again, up to two times.
           check() {
-            local config=$1 label=$2 log="$RUNNER_TEMP/mlc.log" dead
+            local config=$1 label=$2 log="$RUNNER_TEMP/mlc.log" dead status wait files
             shift 2
             echo "== $label"
             markdown-link-check -q -c "$config" "$@" 2>&1 | tee "$log"
-            local status=${PIPESTATUS[0]}
-            dead=$(grep -c '✖' "$log")
+            status=${PIPESTATUS[0]}
+            for wait in 60 120; do
+              grep -q -E ' Status: (0|5[0-9][0-9])$' "$log" || break
+              mapfile -t files < <(sed -n 's/^ *ERROR: .* found in \(.*\) !$/\1/p' "$log")
+              [ "${#files[@]}" -gt 0 ] || break
+              echo "== Checking ${#files[@]} file(s) with dead links again in $wait seconds, in case a website was down briefly"
+              sleep "$wait"
+              markdown-link-check -q -c "$config" "${files[@]}" 2>&1 | tee "$log"
+              status=${PIPESTATUS[0]}
+            done
+            dead=$(grep -c -E '^ *\[[^]]*\] .* Status: [0-9]+$' "$log" || true)
             if [ "$dead" -gt 0 ]; then
-              summary "### ❌ $label: $dead dead link(s)" '```text' \
-                "$(sed -n -e 's/^ *ERROR: \(.*\) found in \(.*\) !$/\2: \1/p' -e 's/^ *\(\[✖\].*\)/  \1/p' "$log")" '```'
+              summary "### $label: $dead dead link(s)" '```text' \
+                "$(sed -n -e 's/^ *ERROR: \(.*\) found in \(.*\) !$/\2: \1/p' \
+                  -e 's/^ *\[[^]]*\] \(.*\) [^ ]* Status: \([0-9]*\)$/  \1 (status \2)/p' "$log")" '```'
             elif [ "$status" -ne 0 ]; then
-              summary "### ❌ $label: markdown-link-check failed. See the job log."
+              summary "### $label: markdown-link-check failed. See the job log."
             else
               echo 'No dead links.'
-              summary "### ✅ $label: no dead links"
+              summary "### $label: no dead links"
             fi
             return "$status"
           }
@@ -144,6 +161,7 @@ jobs:
               'Status 400: the linked file is not in the repository.' \
               'Status 404 on a `#...` link: the file has no heading or anchor with that ID. Heading IDs are lowercase, with spaces replaced by `-`.' \
               'Status 0: the website did not respond. Other codes are HTTP status codes from the website.' \
+              'A file with a status 0 or 5xx link is checked again after 1 minute and, if needed, after 2 more minutes. The list shows the last check.' \
               'To skip a link that works but fails here, see the comments at the top of `.github/workflows/markdown-link-check.yml`.'
           fi
           exit "$rc"
