@@ -2222,8 +2222,15 @@ The countermeasure is fully configurable via the top-level `MASKING_EN` paramete
 
 Shares are produced at every point where secret data enters the memory subsystem: the sampler (rejection / rejection-bounded / CBD / SampleInBall / `exp_mask`), `skdecode`, and `decompress`. The [`abr_splitter.sv`](../src/abr_libs/rtl/abr_splitter.sv) module is a 2-cycle pure pipeline stage that takes a 96-bit producer word containing 4 coefficients in 24-bit lanes (23 bits used for MLDSA, 12 bits used for MLKEM; the remaining lane bits are zero-padded) plus 96 random bits from the top-level LFSR, and emits two 96-bit shares:
 
-- `share0_o = rand`  (the random word delayed two cycles, becomes share 0)
-- `share1_o = (data − rand) mod q`  (computed by `abr_add_sub_mod`)
+- `share0_o = r`  (the per-coefficient mask delayed two cycles, becomes share 0)
+- `share1_o = (data − r) mod q`  (computed by `abr_add_sub_mod`)
+
+The mask `r` is the coefficient's 24-bit random lane `R` mapped to `[0, q)`:
+
+- MLKEM: `r = (R · q) >> 24` over the full 24-bit lane. Every `r` is reached by 5039 or 5040 of the 2^24 lane values.
+- MLDSA: the low 23 bits `R23`, reduced with one conditional subtraction (`R23` or `R23 − q`).
+
+`r` is registered, so the mask applied to the data word of cycle *t* comes from the random word of cycle *t − 1*; the two-cycle latency is unchanged. The assertion `SplitMaskBelowQ_A` checks `r < q` on every enabled cycle.
 
 `share0` is written to the *regular* memory instance and `share1` to the corresponding *masked* memory instance (`mem_inst*_masked`, see [`abr_mem_top.sv`](../src/abr_top/rtl/abr_mem_top.sv) — only instantiated when `MASKING_EN = 1`).
 
