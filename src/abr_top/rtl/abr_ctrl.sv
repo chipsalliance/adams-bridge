@@ -174,8 +174,8 @@ module abr_ctrl
   output logic decompress_api_rd_data_valid_o,
 
   output logic lfsr_enable_o,
-  // Aggregated LFSR seed: NTT seeds plus (when SHA3 masking is enabled) the
-  // masked-Keccak DOM and message-mask LFSR seeds. All fields are carved from
+  // Aggregated PRNG seed: NTT LFSR seeds plus (when SHA3 masking is enabled)
+  // the masked-Keccak Trivium state seeds. All fields are carved from
   // currently-unused upper SHAKE-squeeze bits and are mutually disjoint.
   output abr_lfsr_seed_t lfsr_seed_o,
 
@@ -1423,10 +1423,9 @@ always_comb kv_mlkem_seed_data_present = '0;
           lfsr_entropy_reg <= sampler_state_data_i[ENTROPY_LSB +: ENTROPY_W];
           lfsr_seed_o.ntt  <= sampler_state_data_i[NTT_SEED_LSB +: NTT_SEED_W];
       end
-      // Pass 2: DOM and message seeds from a fresh derivation keyed by pass 1.
+      // Pass 2: Keccak PRNG seeds from a fresh derivation keyed by pass 1.
       if (abr_instr.operand3 == ABR_DEST_LFSR_SEED_REG_ID) begin
-          lfsr_seed_o.dom  <= sampler_state_data_i[DOM_SEED_LSB +: KECCAK_DOM_LFSR_W];
-          lfsr_seed_o.msg  <= sampler_state_data_i[MSG_SEED_LSB +: KECCAK_MSG_LFSR_W];
+          lfsr_seed_o.keccak <= sampler_state_data_i[KECCAK_SEED_LSB +: KECCAK_SEED_W];
       end
     end
   end
@@ -2309,11 +2308,11 @@ always_comb zeroize_mem_o.addr = zeroize_mem_addr;
     (abr_instr.operand3 == ABR_DEST_ENTROPY_REG_ID) |=>
       lfsr_entropy_reg == $past(sampler_state_data_i[511:0]) &&
       lfsr_seed_o.ntt == $past(sampler_state_data_i[767:512]) &&
-      $stable({lfsr_seed_o.msg, lfsr_seed_o.dom}), clk, !rst_b)
-  `ABR_ASSERT(LfsrDomMsgCapture_A,
+      $stable(lfsr_seed_o.keccak), clk, !rst_b)
+  `ABR_ASSERT(LfsrKeccakCapture_A,
     sampler_state_dv_i && !set_entropy &&
     (abr_instr.operand3 == ABR_DEST_LFSR_SEED_REG_ID) |=>
-      {lfsr_seed_o.msg, lfsr_seed_o.dom} == $past(sampler_state_data_i[895:0]) &&
+      lfsr_seed_o.keccak == $past(sampler_state_data_i[863:0]) &&
       $stable(lfsr_seed_o.ntt), clk, !rst_b)
 
 `ifdef ABR_ASSERT_ON
