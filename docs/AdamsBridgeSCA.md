@@ -600,23 +600,38 @@ No statistically significant first-order leakage is detected within the evaluate
 
 The first-order TVLA results demonstrate the effectiveness of the extended masking countermeasures introduced in Adams Bridge Version 3.0.
 
-| Algorithm | Configuration | Operation | Trace Count | Observation |
-| --- | --- | --- | ---: | --- |
-| ML-DSA | Masking Disabled | NTT | 100,000 | First-order leakage detected |
-| ML-DSA | Masking Disabled | INTT | 100,000 | First-order leakage detected |
-| ML-DSA | Masking Disabled | PWM | 100,000 | First-order leakage detected |
-| ML-DSA | Masking Disabled | PWA | 100,000 | First-order leakage detected |
-| ML-DSA | Masking Disabled | Keccak | 100,000 | First-order leakage detected |
-| ML-DSA | Masking Enabled | NTT | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masking Enabled | INTT | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masking Enabled | PWM | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masking Enabled | PWA | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masking Enabled | Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during initial data loading |
-| ML-DSA | Masking Enabled | NTT-Domain Flow | 1,000,000 | No detected first-order leakage during masked polynomial computations; threshold crossings during public signature encoding |
-| ML-KEM | Masking Enabled | NTT | 1,000,000 | No detected first-order leakage |
-| ML-KEM | Masking Enabled | INTT | 1,000,000 | No detected first-order leakage |
-| ML-KEM | Masking Enabled | PWM | 1,000,000 | No detected first-order leakage |
-| ML-KEM | Masking Enabled | PWA | 1,000,000 | No detected first-order leakage |
+## Results Summary
+
+The first-order TVLA results demonstrate the effectiveness of the extended masking countermeasures introduced in Adams Bridge Version 3.0.
+
+### Masking Disabled — Baseline
+
+| Algorithm | Operation | Captured Trace Count | Observation |
+| --- | --- | ---: | --- |
+| ML-DSA | NTT | 100,000 | First-order leakage detected |
+| ML-DSA | INTT | 100,000 | First-order leakage detected |
+| ML-DSA | PWM | 100,000 | First-order leakage detected |
+| ML-DSA | PWA | 100,000 | First-order leakage detected |
+| ML-DSA | Keccak | 100,000 | First-order leakage detected |
+
+---
+
+### Masking Enabled
+
+| Algorithm | Operation | Captured Trace Count | Observation |
+| --- | --- | ---: | --- |
+| ML-DSA | NTT | 1,000,000 | No detected first-order leakage |
+| ML-DSA | INTT | 1,000,000 | No detected first-order leakage |
+| ML-DSA | PWM | 1,000,000 | No detected first-order leakage |
+| ML-DSA | PWA | 1,000,000 | No detected first-order leakage |
+| ML-DSA | Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during initial data loading |
+| ML-DSA | NTT-Domain Flow | 1,000,000 | No detected first-order leakage during masked polynomial computations; threshold crossings during public signature encoding |
+| ML-KEM | NTT | 1,000,000 | No detected first-order leakage |
+| ML-KEM | INTT | 1,000,000 | No detected first-order leakage |
+| ML-KEM | PWM | 1,000,000 | No detected first-order leakage |
+| ML-KEM | PWA | 1,000,000 | No detected first-order leakage |
+
+---
 
 With masking disabled, the ML-DSA implementation exhibits significant first-order leakage across all evaluated operations using 100,000 power traces. With masking enabled, no statistically significant first-order leakage is detected within the evaluated masked polynomial computations of ML-DSA and ML-KEM using one million power traces.
 
