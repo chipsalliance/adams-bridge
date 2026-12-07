@@ -102,10 +102,10 @@ module abr_splitter
 
             // --- Map the random slot to [0, q-1] (registered) ---
             // MLDSA: 23-bit value, one conditional subtraction (2^23-1 < 2q).
-            // MLKEM: multiply-high of the whole 24-bit slot by q.
+            // MLKEM: multiply-high of the whole 24-bit slot by q (24 x 12-bit
+            // operands, 36-bit product; the operands extend to the LHS width).
             logic [REG_SIZE+MLKEM_REG_SIZE-1:0] kem_prod;
-            assign kem_prod = (REG_SIZE+MLKEM_REG_SIZE)'(rand_i[i*REG_SIZE +: REG_SIZE]) *
-                              (REG_SIZE+MLKEM_REG_SIZE)'(MLKEM_Q);
+            assign kem_prod = rand_i[i*REG_SIZE +: REG_SIZE] * MLKEM_REG_SIZE'(MLKEM_Q);
             assign rand_raw[i] = rand_coeff[i];
             assign rand_reduced[i] = mode ? NTT_REG_SIZE'(kem_prod[REG_SIZE +: MLKEM_REG_SIZE])
                                           : ((rand_raw[i] >= prime) ? (rand_raw[i] - prime) : rand_raw[i]);
