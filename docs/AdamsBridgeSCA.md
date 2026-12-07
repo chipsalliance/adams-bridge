@@ -596,9 +596,17 @@ No statistically significant first-order leakage is detected within the evaluate
 
 **Figure 14 — ML-KEM PWA with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise addition.
 
-## Results Summary
+##### Keccak
 
-The first-order TVLA results demonstrate the effectiveness of the extended masking countermeasures introduced in Adams Bridge Version 3.0.
+<img src="./images/mlkem_protected_keccak_tvla_1m.png"
+     width="60%"
+     alt="ML-KEM Keccak TVLA with masking enabled">
+
+**Figure 15 — ML-KEM Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation using one million power traces.
+
+Two significant leakage peaks are observed outside the masked permutation. The first peak is associated with reading the unmasked secret message from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`).
+
+The t-scores remain within ±4.5 throughout the masked Keccak permutation, demonstrating the effectiveness of the masking countermeasures within the evaluated permutation region.
 
 ## Results Summary
 
@@ -625,21 +633,21 @@ The first-order TVLA results demonstrate the effectiveness of the extended maski
 | ML-DSA | PWM | 1,000,000 | No detected first-order leakage |
 | ML-DSA | PWA | 1,000,000 | No detected first-order leakage |
 | ML-DSA | Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during initial data loading |
-| ML-DSA | NTT-Domain Flow | 1,000,000 | No detected first-order leakage during masked polynomial computations; threshold crossings during public signature encoding |
 | ML-KEM | NTT | 1,000,000 | No detected first-order leakage |
 | ML-KEM | INTT | 1,000,000 | No detected first-order leakage |
 | ML-KEM | PWM | 1,000,000 | No detected first-order leakage |
 | ML-KEM | PWA | 1,000,000 | No detected first-order leakage |
+| ML-KEM | Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during input data loading and output-share recombination |
 
 ---
 
 With masking disabled, the ML-DSA implementation exhibits significant first-order leakage across all evaluated operations using 100,000 power traces. With masking enabled, no statistically significant first-order leakage is detected within the evaluated masked polynomial computations of ML-DSA and ML-KEM using one million power traces.
 
-Similarly, no statistically significant first-order leakage is detected during the masked Keccak permutation, with threshold crossings observed during the initial data-loading phase. The ML-DSA NTT-domain flow evaluation further demonstrates the effectiveness of the masking countermeasures across consecutive polynomial computations, including transitions between hardware operations.
+Similarly, no statistically significant first-order leakage is detected during the evaluated masked Keccak permutations in both ML-DSA and ML-KEM. Threshold crossings are observed during input data loading and, in the ML-KEM encapsulation measurement, during output-share recombination. The ML-DSA NTT-domain flow evaluation further demonstrates the effectiveness of the masking countermeasures across consecutive polynomial computations, including transitions between hardware operations.
 
 These results demonstrate significant improvements in first-order side-channel protection through the extended masking coverage introduced in Adams Bridge Version 3.0.
 
-> **Note:** The presented TVLA results focus on the security-critical operations of ML-DSA and ML-KEM. Our evaluation did not identify statistically significant first-order leakage within the evaluated masked computation regions. Threshold crossings observed outside these regions include initial data-loading activity and public-output-dependent computations. These observations must be interpreted in the context of the processed data, the corresponding hardware operations, and the defined threat model. Based on the presented evaluation, no exploitable secret-key leakage has been established within the evaluated masked computation regions.
+> **Note:** The presented TVLA results focus on the security-critical operations of ML-DSA and ML-KEM. Our evaluation did not identify statistically significant first-order leakage within the evaluated masked computation regions. Threshold crossings observed outside these regions include unmasked input data loading, output-share recombination, and public-output-dependent computations. These observations must be interpreted in the context of the processed data, the corresponding hardware operations, and the defined threat model. Based on the presented evaluation, no exploitable leakage of secret keys or other sensitive values has been established within the evaluated masked computation regions.
 
 ### Interpretation and Limitations
 
@@ -647,11 +655,11 @@ These results demonstrate significant improvements in first-order side-channel p
 
 - **Evaluation coverage:** The presented results cover individual security-critical hardware operations and a sequence of ML-DSA polynomial computations, including operation boundaries and share recombination.
 
-- **Initial data loading:** Threshold crossings observed during the initial Keccak memory-read phase are distinguished from the masked Keccak permutation, during which no statistically significant first-order leakage is detected.
+- **Input data loading:** Threshold crossings observed during unmasked memory reads and input data transfers in the ML-DSA and ML-KEM Keccak measurements are distinguished from the masked Keccak permutations, during which no statistically significant first-order leakage is detected.
 
 - **Public-output-dependent leakage:** Signature encoding (SIGENC) processes the public signature component `z`. Data-dependent leakage associated with encoding public values does not, by itself, establish secret-key leakage.
 
-- **Share recombination:** Operations involving recombined values, including norm checking and signature encoding, must be interpreted in the context of the processed values and their sensitivity.
+- **Share recombination:** Operations involving recombined values, including norm checking and signature encoding, must be interpreted in the context of the processed values and their sensitivity. In the ML-KEM Keccak evaluation, significant threshold crossings are associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`). These observations highlight the importance of protecting sensitive values at the input and output boundaries of masked computations.
 
 - **Experimental conditions:** The presented results correspond to the evaluated FPGA implementation, measurement setup, fixed-versus-random input configurations, and trace counts.
 
@@ -669,7 +677,7 @@ Compared to Version 2.0, Version 3.0 introduces the following improvements:
 
 4. First-order TVLA baseline results for ML-DSA with masking disabled using 100,000 power traces.
 
-5. First-order TVLA results for ML-DSA and ML-KEM with masking enabled using one million power traces.
+5. First-order TVLA results for ML-DSA and ML-KEM with masking enabled using one million power traces, including NTT, INTT, PWM, PWA, and Keccak.
 
 6. ML-DSA NTT-domain flow evaluation covering consecutive polynomial computations, norm checking, and signature encoding.
 
