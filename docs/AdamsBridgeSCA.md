@@ -146,6 +146,8 @@ The ML-DSA signature generation algorithm includes validity checks that may caus
 
 ##### Validity Checks
 
+The following validity checks are described in FIPS 204, Algorithm 7 (ML-DSA.Sign_internal).
+
 **First Validity Check**: This check involves the polynomial vectors `z` and `r0`. The implementation must prevent coefficient-dependent timing variations during the evaluation of these values.
 
 Rejected signatures must not be returned or written to locations accessible by firmware.
@@ -287,18 +289,22 @@ The decapsulation-key usage model limits attack scenarios involving repeated obs
 
 ## Hardware-Level Side-Channel Countermeasures
 
+Version 3.0 introduces significant improvements in side-channel protection compared to Version 2.0 by extending the masking coverage of security-critical operations in both ML-DSA and ML-KEM.
+
+Due to hardware area and performance constraints, the implementation does not provide end-to-end masking across the entire cryptographic datapath. Instead, the design focuses on applying masking countermeasures to security-critical computations to mitigate exploitable side-channel leakage while maintaining practical hardware area and performance requirements.
+
 ### Polynomial Arithmetic
 
-Masking countermeasures are used to protect sensitive polynomial computations shared by ML-DSA and ML-KEM.
+Version 3.0 extends the masking coverage of Version 2.0 to protect additional sensitive polynomial computations in ML-DSA and ML-KEM.
 
-The protected polynomial operations include:
+The polynomial operations protected with masking include:
 
 - Number Theoretic Transform (NTT).
 - Inverse Number Theoretic Transform (INTT).
 - Point-wise Multiplication (PWM).
 - Point-wise Addition (PWA).
 
-Sensitive polynomial values are represented using masked shares during protected computations. The masking implementation must prevent the direct exposure of unmasked secret values and mitigate leakage arising from the processing of individual shares.
+Sensitive polynomial values are represented using masked shares during protected computations. The masking countermeasures are designed to mitigate first-order side-channel leakage.
 
 ### Keccak
 
@@ -325,7 +331,7 @@ The masking implementation must prevent:
 
 The generation, distribution, and consumption of masking randomness must be considered part of the side-channel security design.
 
-### Summary of Protected Operations
+### Summary of Operations Protected with Masking
 
 | Hardware Operation | Countermeasure | Protection Objective |
 | :--- | :--- | :--- |
@@ -340,11 +346,15 @@ The generation, distribution, and consumption of masking randomness must be cons
 
 # Side-Channel Analysis (SCA) — TVLA Results for ML-KEM & ML-DSA
 
-## Adams Bridge v3.0 Evaluation
+This section presents the side-channel evaluation of the ML-DSA and ML-KEM hardware implementations in Adams Bridge Version 3.0 using Test Vector Leakage Assessment (TVLA).
+
+The evaluation focuses on assessing the effectiveness of the masking countermeasures in mitigating first-order side-channel leakage during security-critical computations.
 
 ### Experimental Setup
 
-Measurements are performed on the **SCA-specific CW310 Bergen board**, equipped with a **Kintex-7 XC7K410T FPGA**. This board variant facilitates high-fidelity side-channel measurements and exposes the voltage drop across an onboard shunt resistor through a dedicated SMA connector. The FPGA operates at **10 MHz**, improving cycle-level visibility and reducing temporal overlap between consecutive operations. Power traces are captured using a **PicoScope 6424E** oscilloscope at **156.25 MS/s**.
+Measurements are performed on the **SCA-specific CW310 Bergen board**, equipped with a **Kintex-7 XC7K410T FPGA**. This board variant facilitates high-fidelity side-channel measurements and exposes the voltage drop across an onboard shunt resistor through a dedicated SMA connector.
+
+The FPGA operates at **10 MHz**, improving cycle-level visibility and reducing temporal overlap between consecutive operations. Power traces are captured using a **PicoScope 6424E** oscilloscope at **156.25 MS/s**.
 
 | Parameter | Configuration |
 | --- | --- |
@@ -354,234 +364,300 @@ Measurements are performed on the **SCA-specific CW310 Bergen board**, equipped 
 | Oscilloscope | PicoScope 6424E |
 | FPGA frequency | 10 MHz |
 | Sampling rate | 156.25 MS/s |
-| Statistical method | Fixed-versus-random, first-order Welch's t-test |
-| Conventional threshold | Absolute t-score of 4.5 |
-| Unprotected trace count | 100,000 |
-| Protected trace count | 1,000,000 |
 
-Fixed-versus-random TVLA compares two populations of measured traces acquired with fixed and randomized test values. A t-score exceeding either +4.5 or −4.5 is treated as a potential leakage indication requiring examination. Passing this threshold-based screening means only that no statistically significant first-order difference was detected in the measured region under the tested conditions. The test should not be interpreted as proof of cryptographic security.
+## TVLA Methodology
 
-### Evaluated Configurations
+Test Vector Leakage Assessment (TVLA) is a widely used statistical methodology for detecting side-channel leakage and evaluating the effectiveness of side-channel countermeasures. First-order fixed-versus-random TVLA uses Welch's t-test to identify statistically significant differences between two populations of power traces acquired with fixed and randomized test inputs.
 
-**Unmasked baseline:** Masking is disabled. This configuration evaluates first-order leakage without masking.
+An absolute t-score exceeding 4.5 indicates potential first-order side-channel leakage, while t-scores remaining within the ±4.5 thresholds indicate that no statistically significant first-order leakage is detected under the evaluated test conditions.
 
-**Protected implementation:** Masking and shuffling are enabled, with randomness provided by the on-chip PRNG. The protected evaluation covers NTT, INTT, PWM, PWA, and KECCAK operations for ML-DSA and includes corresponding protected arithmetic-operation figures for ML-KEM.
+In this work, we employ first-order fixed-versus-random TVLA to evaluate the side-channel leakage of ML-DSA and ML-KEM and assess the effectiveness of the extended masking countermeasures introduced in Adams Bridge Version 3.0.
 
-The protected ML-DSA flow additionally uses two independently shuffled NTT engines to process the shares. The flow-level experiment examines whether leakage appears at operation boundaries, during recombination and norm checking, or at signature encoding.
+### TVLA Test Configurations
 
-### Unprotected ML-DSA Baseline
+The fixed-versus-random input configurations used in the
+TVLA experiments are summarized below. Randomness used for
+masking is independent of the fixed-versus-random input
+selection.
 
-The unmasked ML-DSA implementation is evaluated using **100,000 power traces**. With masking disabled, the evaluated arithmetic operations exhibit t-scores substantially beyond the ±4.5 threshold. NTT shows repeated leakage peaks across execution; INTT exhibits pronounced positive and negative excursions; and PWM and PWA reach t-scores of approximately **300**. The unprotected KECCAK measurement also exhibits statistically significant first-order differences.
+#### ML-DSA Key Generation and Signature Generation
 
-| Operation | Observation | Traces |
-| --- | --- | ---: |
-| NTT | Repeated statistically significant leakage peaks | 100,000 |
-| INTT | Pronounced positive and negative threshold crossings | 100,000 |
-| PWM | Large excursions, approximately 300 in magnitude | 100,000 |
-| PWA | Large excursions, approximately 300 in magnitude | 100,000 |
-| KECCAK | Statistically significant first-order differences | 100,000 |
+| Parameter | Fixed Group | Random Group |
+| --- | --- | --- |
+| Seed | Fixed | Random |
+| Message | Fixed | Fixed |
+| Entropy | Random | Random |
 
-#### NTT — Unprotected
+#### ML-KEM Encapsulation
+
+| Parameter | Fixed Group | Random Group |
+| --- | --- | --- |
+| Message | Fixed | Random |
+| Encapsulation Key (EK) | Fixed | Fixed |
+| Entropy | Random | Random |
+
+#### ML-KEM Key Generation and Decapsulation
+
+| Parameter | Fixed Group | Random Group |
+| --- | --- | --- |
+| Seed d | Fixed | Random |
+| Seed z | Fixed | Fixed |
+| Ciphertext | Fixed | Fixed |
+| Entropy | Random | Random |
+### Masking-Disabled Evaluation
+
+#### ML-DSA
+
+The ML-DSA implementation is evaluated with masking disabled using **100,000 power traces** for each of the NTT, INTT, PWM, PWA, and Keccak operations.
+
+Significant first-order leakage is observed across all evaluated operations. NTT exhibits repeated leakage peaks throughout execution, INTT exhibits pronounced positive and negative excursions, and PWM and PWA reach absolute t-scores of approximately 300. Significant first-order leakage is also observed during Keccak.
+
+These results establish a baseline for evaluating the effectiveness of the masking countermeasures.
+
+| Operation | Trace Count | Observation |
+| --- | ---: | --- |
+| NTT | 100,000 | Repeated threshold crossings |
+| INTT | 100,000 | Pronounced positive and negative threshold crossings |
+| PWM | 100,000 | Absolute t-scores approaching 300 |
+| PWA | 100,000 | Absolute t-scores approaching 300 |
+| Keccak | 100,000 | Significant first-order leakage |
+
+##### NTT
 
 <img src="./images/mldsa_unprotected_ntt_tvla_100k.png"
      width="60%"
-     alt="Unprotected ML-DSA NTT TVLA">
+     alt="ML-DSA NTT TVLA with masking disabled">
 
-**Figure 1 — Unprotected ML-DSA NTT.** Repeated positive and negative excursions exceed the ±4.5 thresholds throughout the transform, indicating statistically significant first-order differences in the unprotected NTT datapath.
+**Figure 1 — ML-DSA NTT with masking disabled.** Repeated threshold crossings are observed throughout the NTT computation.
 
-#### INTT — Unprotected
+##### INTT
 
 <img src="./images/mldsa_unprotected_intt_tvla_100k.png"
      width="60%"
-     alt="Unprotected ML-DSA INTT TVLA">
+     alt="ML-DSA INTT TVLA with masking disabled">
 
-**Figure 2 — Unprotected ML-DSA INTT.** Pronounced positive and negative threshold crossings show data-dependent power behavior during the unprotected inverse transform.
+**Figure 2 — ML-DSA INTT with masking disabled.** Pronounced positive and negative threshold crossings are observed during the inverse transform.
 
-#### PWM — Unprotected
+##### PWM
 
 <img src="./images/mldsa_unprotected_pwm_tvla_100k.png"
      width="60%"
-     alt="Unprotected ML-DSA PWM TVLA">
+     alt="ML-DSA PWM TVLA with masking disabled">
 
-**Figure 3 — Unprotected ML-DSA PWM.** Large excursions, with t-score magnitudes approaching 300, indicate strong first-order differences in the point-wise multiplication measurement window.
+**Figure 3 — ML-DSA PWM with masking disabled.** Absolute t-scores approaching 300 indicate significant first-order leakage during point-wise multiplication.
 
-#### PWA — Unprotected
+##### PWA
 
 <img src="./images/mldsa_unprotected_pwa_tvla_100k.png"
      width="60%"
-     alt="Unprotected ML-DSA PWA TVLA">
+     alt="ML-DSA PWA TVLA with masking disabled">
 
-**Figure 4 — Unprotected ML-DSA PWA.** T-score magnitudes approaching 300 indicate substantial first-order differences during unprotected point-wise addition.
+**Figure 4 — ML-DSA PWA with masking disabled.** Absolute t-scores approaching 300 indicate significant first-order leakage during point-wise addition.
 
-#### KECCAK — Unprotected
+##### Keccak
 
 <img src="./images/mldsa_unprotected_keccak_tvla_100k.png"
      width="60%"
-     alt="Unprotected ML-DSA KECCAK TVLA">
+     alt="ML-DSA Keccak TVLA with masking disabled">
 
-**Figure 5 — Unprotected ML-DSA KECCAK.** First-order TVLA results using 100,000 power traces. Statistically significant threshold crossings are observed in the unprotected KECCAK measurement window, indicating data-dependent power consumption.
+**Figure 5 — ML-DSA Keccak with masking disabled.** Significant threshold crossings are observed during the Keccak measurement.
 
-**Figures 1–5.** First-order TVLA results for the unprotected ML-DSA NTT, INTT, PWM, PWA, and KECCAK operations using 100,000 power traces. Dashed blue lines mark ±4.5. All five evaluated measurement windows exhibit statistically significant first-order differences.
+### Masking-Enabled Evaluation
 
-### Protected ML-DSA Evaluation
+The masking-enabled evaluation covers both ML-DSA and ML-KEM to assess the effectiveness of the extended masking countermeasures introduced in Adams Bridge Version 3.0.
 
-The protected ML-DSA implementation is evaluated with **masking and shuffling enabled** and randomness supplied by the on-chip PRNG. **One million power traces** are analyzed for each evaluated operation.
+#### ML-DSA
 
-For NTT, INTT, PWM, and PWA, the reported t-scores remain within ±4.5 throughout the evaluated execution windows. Similarly, no statistically significant first-order leakage is detected during the protected KECCAK computation. However, threshold crossings are observed during the initial data-loading phase, before the KECCAK computation begins.
+The ML-DSA implementation is evaluated with masking enabled using **one million power traces** for each of the NTT, INTT, PWM, PWA, and Keccak operations. The randomness required for masking is provided by the on-chip PRNG.
 
-Thus, **no statistically significant first-order leakage is detected in the evaluated protected computation regions under the tested conditions**, despite using ten times as many traces as the unprotected baseline.
+For NTT, INTT, and point-wise arithmetic operations, the t-scores remain within the ±4.5 thresholds throughout the evaluated computation regions. Similarly, no statistically significant first-order leakage is detected during the masked Keccak permutation, although threshold crossings are observed during the initial data-loading phase.
 
-| Operation | Countermeasures | Traces | Reported outcome |
-| --- | --- | ---: | --- |
-| NTT | Masking + shuffling | 1,000,000 | No detected first-order leakage in evaluated window |
-| INTT | Masking + shuffling | 1,000,000 | No detected first-order leakage in evaluated window |
-| PWM | Masking + shuffling | 1,000,000 | No detected first-order leakage in evaluated window |
-| PWA | Masking + shuffling | 1,000,000 | No detected first-order leakage in evaluated window |
-| KECCAK | Masking + shuffling | 1,000,000 | No detected first-order leakage during computation; threshold crossings during initial data loading |
+Despite using ten times as many power traces as the masking-disabled baseline, no statistically significant first-order leakage is detected within the evaluated masked computation regions. These results demonstrate the effectiveness of the implemented masking countermeasures under the evaluated test conditions.
 
-#### NTT — Protected
+| Operation | Trace Count | Observation |
+| --- | ---: | --- |
+| NTT | 1,000,000 | No detected first-order leakage |
+| INTT | 1,000,000 | No detected first-order leakage |
+| PWM | 1,000,000 | No detected first-order leakage |
+| PWA | 1,000,000 | No detected first-order leakage |
+| Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during initial data loading |
+
+##### NTT
 
 <img src="./images/mldsa_protected_ntt_tvla_1m.png"
      width="60%"
-     alt="Protected ML-DSA NTT TVLA">
+     alt="ML-DSA NTT TVLA with masking enabled">
 
-**Figure 6 — Protected ML-DSA NTT.** With masking and shuffling enabled, the t-scores remain within ±4.5 across the measured NTT window at one million traces, unlike the repeated peaks in the unprotected baseline.
+**Figure 6 — ML-DSA NTT with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated NTT computation.
 
-#### INTT — Protected
+##### INTT
 
 <img src="./images/mldsa_protected_intt_tvla_1m.png"
      width="60%"
-     alt="Protected ML-DSA INTT TVLA">
+     alt="ML-DSA INTT TVLA with masking enabled">
 
-**Figure 7 — Protected ML-DSA INTT.** The inverse transform remains within the first-order TVLA thresholds across the evaluated window using one million traces, in contrast to the unprotected INTT excursions.
+**Figure 7 — ML-DSA INTT with masking enabled.** No statistically significant first-order leakage is detected throughout the evaluated inverse transform.
 
-#### PWM — Protected
+##### PWM
 
 <img src="./images/mldsa_protected_pwm_tvla_1m.png"
      width="60%"
-     alt="Protected ML-DSA PWM TVLA">
+     alt="ML-DSA PWM TVLA with masking enabled">
 
-**Figure 8 — Protected ML-DSA PWM.** No threshold crossing is detected in the evaluated protected multiplication window, compared with the strong unprotected PWM leakage.
+**Figure 8 — ML-DSA PWM with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise multiplication.
 
-#### PWA — Protected
+##### PWA
 
 <img src="./images/mldsa_protected_pwa_tvla_1m.png"
      width="60%"
-     alt="Protected ML-DSA PWA TVLA">
+     alt="ML-DSA PWA TVLA with masking enabled">
 
-**Figure 9 — Protected ML-DSA PWA.** The protected addition window remains within ±4.5 using one million traces, contrasting with the strong unprotected PWA leakage.
+**Figure 9 — ML-DSA PWA with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise addition.
 
-#### KECCAK — Protected
+##### Keccak
 
 <img src="./images/mldsa_protected_keccak_tvla_1m.png"
      width="60%"
-     alt="Protected ML-DSA KECCAK TVLA">
+     alt="ML-DSA Keccak TVLA with masking enabled">
 
-**Figure 10 — Protected ML-DSA KECCAK.** First-order TVLA results using one million power traces. No statistically significant first-order leakage is observed during the protected KECCAK computation. Threshold crossings are limited to the initial data-loading phase, where input data is read from memory.
+**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation. The observed threshold crossings occur during the initial data-loading phase, where input data is read from memory.
 
-The observed initial data-loading leakage is outside the scope of the targeted secret-key recovery attacks under the considered non-profiling side-channel threat model. Our analysis did not establish any exploitable secret-key leakage associated with these observations. Accordingly, the initial data-loading activity is distinguished from leakage within the protected KECCAK computation.
+The initial data-loading activity is distinguished from the masked Keccak permutation when evaluating the effectiveness of the masking countermeasures. 
 
-**Figures 6–10.** First-order TVLA results for the protected ML-DSA NTT, INTT, PWM, PWA, and KECCAK operations using one million power traces. Dashed blue lines indicate ±4.5. No threshold crossings are detected within the evaluated protected computation regions. For KECCAK, the observed threshold crossings occur during initial data loading rather than during the cryptographic computation.
+##### NTT-Domain Flow Evaluation
 
-### Protected ML-KEM Evaluation
+In addition to the individual hardware operations, a sequence of ML-DSA operations comprising NTT, PWM, INTT, PWA, norm checking (NORMCHK), and signature encoding (SIGENC) is evaluated using **one million power traces** with masking enabled.
 
-The version 3.0 evaluation also includes protected-operation TVLA figures for **ML-KEM NTT, INTT, PWM, and PWA**. These measurements complement the ML-DSA results and extend coverage to the corresponding ML-KEM arithmetic datapath. The supplied protected ML-KEM plots are reproduced below. The same evaluation methodology and first-order threshold interpretation apply.
-
-#### NTT — Protected
-
-<img src="./images/mlkem_protected_ntt_tvla_1m.png"
-     width="60%"
-     alt="Protected ML-KEM NTT TVLA">
-
-**Figure 11 — Protected ML-KEM NTT.** The plotted first-order t-scores remain within ±4.5 in the evaluated NTT window; this is an operation-level result rather than a full ML-KEM decapsulation assessment.
-
-#### INTT — Protected
-
-<img src="./images/mlkem_protected_intt_tvla_1m.png"
-     width="60%"
-     alt="Protected ML-KEM INTT TVLA">
-
-**Figure 12 — Protected ML-KEM INTT.** No statistically significant first-order threshold crossing is observed in the measured inverse-transform window.
-
-#### PWM — Protected
-
-<img src="./images/mlkem_protected_pwm_tvla_1m.png"
-     width="60%"
-     alt="Protected ML-KEM PWM TVLA">
-
-**Figure 13 — Protected ML-KEM PWM.** The measured point-wise multiplication t-scores remain within the ±4.5 screening bounds under the evaluated protected configuration.
-
-#### PWA — Protected
-
-<img src="./images/mlkem_protected_pwa_tvla_1m.png"
-     width="60%"
-     alt="Protected ML-KEM PWA TVLA">
-
-**Figure 14 — Protected ML-KEM PWA.** The measured point-wise addition t-scores remain within the first-order TVLA screening bounds in the displayed window.
-
-**Figures 11–14.** First-order TVLA plots for protected ML-KEM NTT, INTT, PWM, and PWA operations. Dashed blue lines indicate the ±4.5 screening thresholds. No statistically significant first-order leakage is detected within the evaluated protected arithmetic-operation windows.
-
-### ML-DSA NTT-Domain Flow Evaluation
+This evaluation examines the effectiveness of the masking countermeasures across consecutive hardware operations, including operation boundaries and share recombination.
 
 <img src="./images/mldsa_protected_example_sequence.png"
      width="100%"
-     alt="Protected ML-DSA NTT-Domain Flow TVLA">
+     alt="ML-DSA NTT-domain flow TVLA with masking enabled">
 
-**Figure 15 — ML-DSA NTT-Domain Flow Evaluation.** First-order TVLA results for the complete NTT-domain flow of the protected ML-DSA implementation, comprising NTT, PWM, INTT, PWA, the norm check (NORMCHK), and signature encoding (SIGENC), using one million power traces. The red dashed lines indicate the statistical thresholds of +4.5 and −4.5. The excursions during SIGENC correspond to the encoding of the public signature component z, which differs between the fixed and random input sets by construction.
+**Figure 11 — ML-DSA NTT-domain flow with masking enabled.** The red dashed lines indicate the first-order TVLA thresholds of ±4.5.
 
-During NTT, PWM, INTT, and PWA, the two shares are processed using two independently shuffled NTT engines. The reported t-scores remain within ±4.5 throughout these protected regions. During the norm check, which operates on recombined coefficients of **z**, t-scores remain close to the screening thresholds.
+The t-scores remain within ±4.5 throughout the evaluated NTT, PWM, INTT, and PWA computation regions. During the norm check, which operates on the recombined coefficients of z, the t-scores remain close to the thresholds.
 
-Significant excursions are reported during **SIGENC**, where the recombined signature component **z** is encoded and output. Because **z** is part of the public signature, and is fixed in one TVLA population and random in the other, data-dependent power differences during its public encoding are expected. These differences must be interpreted in the context of the public output rather than automatically attributed to secret-key leakage. This distinction does not, by itself, prove that no additional secret-dependent information is present.
+Significant threshold crossings are observed during signature encoding (SIGENC), where the recombined signature component z is encoded. Since z is a public signature component and differs between the fixed and random groups by construction, data-dependent power differences are expected during its encoding.
 
-| Flow region | Reported observation | Interpretation |
-| --- | --- | --- |
-| NTT of shares | Within ±4.5 | No detected first-order difference in evaluated region |
-| PWM | Within ±4.5 | No detected first-order difference in evaluated region |
-| INTT | Within ±4.5 | No detected first-order difference in evaluated region |
-| PWA | Within ±4.5 | No detected first-order difference in evaluated region |
-| Norm check on recombined z | Close to thresholds | Boundary region requiring contextual interpretation |
-| SIGENC | Significant excursions | Expected public-output-dependent differences from encoding z |
+| Operation | TVLA Observation |
+| --- | --- |
+| NTT | No detected first-order leakage |
+| PWM | No detected first-order leakage |
+| INTT | No detected first-order leakage |
+| PWA | No detected first-order leakage |
+| NORMCHK | T-scores close to the thresholds |
+| SIGENC | Threshold crossings associated with public signature encoding |
 
-### Results Summary
+These results demonstrate the effectiveness of the masking countermeasures across consecutive security-critical polynomial computations.
 
-| Algorithm | Configuration | Evaluated region | Traces | Observation |
+#### ML-KEM
+
+The ML-KEM implementation is evaluated with masking enabled using **one million power traces** for each of the NTT, INTT, PWM, and PWA operations.
+
+No statistically significant first-order leakage is detected within the evaluated computation regions. These results demonstrate the effectiveness of the implemented masking countermeasures in the ML-KEM arithmetic datapath.
+
+| Operation | Trace Count | Observation |
+| --- | ---: | --- |
+| NTT | 1,000,000 | No detected first-order leakage |
+| INTT | 1,000,000 | No detected first-order leakage |
+| PWM | 1,000,000 | No detected first-order leakage |
+| PWA | 1,000,000 | No detected first-order leakage |
+
+##### NTT
+
+<img src="./images/mlkem_protected_ntt_tvla_1m.png"
+     width="60%"
+     alt="ML-KEM NTT TVLA with masking enabled">
+
+**Figure 11 — ML-KEM NTT with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated NTT computation.
+
+##### INTT
+
+<img src="./images/mlkem_protected_intt_tvla_1m.png"
+     width="60%"
+     alt="ML-KEM INTT TVLA with masking enabled">
+
+**Figure 12 — ML-KEM INTT with masking enabled.** No statistically significant first-order leakage is detected throughout the evaluated inverse transform.
+
+##### PWM
+
+<img src="./images/mlkem_protected_pwm_tvla_1m.png"
+     width="60%"
+     alt="ML-KEM PWM TVLA with masking enabled">
+
+**Figure 13 — ML-KEM PWM with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise multiplication.
+
+##### PWA
+
+<img src="./images/mlkem_protected_pwa_tvla_1m.png"
+     width="60%"
+     alt="ML-KEM PWA TVLA with masking enabled">
+
+**Figure 14 — ML-KEM PWA with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise addition.
+
+## Results Summary
+
+The first-order TVLA results demonstrate the effectiveness of the extended masking countermeasures introduced in Adams Bridge Version 3.0.
+
+| Algorithm | Configuration | Operation | Trace Count | Observation |
 | --- | --- | --- | ---: | --- |
-| ML-DSA | Unprotected | NTT | 100,000 | First-order leakage detected |
-| ML-DSA | Unprotected | INTT | 100,000 | First-order leakage detected |
-| ML-DSA | Unprotected | PWM | 100,000 | First-order leakage detected |
-| ML-DSA | Unprotected | PWA | 100,000 | First-order leakage detected |
-| ML-DSA | Unprotected | KECCAK | 100,000 | First-order differences detected |
-| ML-DSA | Masked + shuffled | NTT | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masked + shuffled | INTT | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masked + shuffled | PWM | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masked + shuffled | PWA | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Masked + shuffled | KECCAK | 1,000,000 | No detected leakage during computation; initial data-loading threshold crossings |
-| ML-KEM | Masked + shuffled | NTT | 1,000,000 | No detected first-order leakage |
-| ML-KEM | Masked + shuffled | INTT | 1,000,000 | No detected first-order leakage |
-| ML-KEM | Masked + shuffled | PWM | 1,000,000 | No detected first-order leakage |
-| ML-KEM | Masked + shuffled | PWA | 1,000,000 | No detected first-order leakage |
+| ML-DSA | Masking Disabled | NTT | 100,000 | First-order leakage detected |
+| ML-DSA | Masking Disabled | INTT | 100,000 | First-order leakage detected |
+| ML-DSA | Masking Disabled | PWM | 100,000 | First-order leakage detected |
+| ML-DSA | Masking Disabled | PWA | 100,000 | First-order leakage detected |
+| ML-DSA | Masking Disabled | Keccak | 100,000 | First-order leakage detected |
+| ML-DSA | Masking Enabled | NTT | 1,000,000 | No detected first-order leakage |
+| ML-DSA | Masking Enabled | INTT | 1,000,000 | No detected first-order leakage |
+| ML-DSA | Masking Enabled | PWM | 1,000,000 | No detected first-order leakage |
+| ML-DSA | Masking Enabled | PWA | 1,000,000 | No detected first-order leakage |
+| ML-DSA | Masking Enabled | Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during initial data loading |
+| ML-DSA | Masking Enabled | NTT-Domain Flow | 1,000,000 | No detected first-order leakage during masked polynomial computations; threshold crossings during public signature encoding |
+| ML-KEM | Masking Enabled | NTT | 1,000,000 | No detected first-order leakage |
+| ML-KEM | Masking Enabled | INTT | 1,000,000 | No detected first-order leakage |
+| ML-KEM | Masking Enabled | PWM | 1,000,000 | No detected first-order leakage |
+| ML-KEM | Masking Enabled | PWA | 1,000,000 | No detected first-order leakage |
 
-The unprotected ML-DSA baseline exhibits pronounced first-order leakage, whereas the protected ML-DSA arithmetic operations do not show statistically significant first-order differences in the evaluated one-million-trace windows. The protected KECCAK computation similarly shows no detected first-order leakage, with threshold crossings confined to the initial data-loading phase. The sequence-level evaluation provides additional evidence about operation boundaries and recombination. Leakage observed during public signature encoding is distinguished from leakage within protected secret-processing operations.
+With masking disabled, the ML-DSA implementation exhibits significant first-order leakage across all evaluated operations using 100,000 power traces. With masking enabled, no statistically significant first-order leakage is detected within the evaluated masked polynomial computations of ML-DSA and ML-KEM using one million power traces.
 
-> **Note:** The presented TVLA results focus on the security-critical operations of ML-DSA and ML-KEM. Our evaluation did not identify statistically significant first-order leakage within the evaluated protected computation regions. Although some threshold crossings were observed in full traces, these include initial data-loading activity, public-output-dependent computations, and potential false positives. In particular, the observed KECCAK data-loading leakage is outside the scope of the targeted secret-key recovery attacks under our non-profiling threat model. Based on our analysis, no exploitable secret-key leakage has been established in the evaluated protected operations. However, the absence of identified exploitable leakage does not constitute proof of resistance against all possible side-channel attacks.
+Similarly, no statistically significant first-order leakage is detected during the masked Keccak permutation, with threshold crossings observed during the initial data-loading phase. The ML-DSA NTT-domain flow evaluation further demonstrates the effectiveness of the masking countermeasures across consecutive polynomial computations, including transitions between hardware operations.
+
+These results demonstrate significant improvements in first-order side-channel protection through the extended masking coverage introduced in Adams Bridge Version 3.0.
+
+> **Note:** The presented TVLA results focus on the security-critical operations of ML-DSA and ML-KEM. Our evaluation did not identify statistically significant first-order leakage within the evaluated masked computation regions. Threshold crossings observed outside these regions include initial data-loading activity and public-output-dependent computations. These observations must be interpreted in the context of the processed data, the corresponding hardware operations, and the defined threat model. Based on the presented evaluation, no exploitable secret-key leakage has been established within the evaluated masked computation regions.
 
 ### Interpretation and Limitations
 
-- **TVLA is a leakage-detection test.** A result within ±4.5 does not establish provable resistance to key recovery or higher-order attacks.
-- **Operation-level versus flow-level scope matters.** The ML-DSA sequence-level evaluation covers the stated NTT-domain sequence, not necessarily the complete key-generation, signing, and verification algorithms.
-- **Initial data loading must be distinguished from protected computation.** The protected KECCAK measurement exhibits threshold crossings during initial memory reads, but no statistically significant first-order leakage is detected during the evaluated KECCAK computation. The initial data-loading observations are outside the targeted non-profiling secret-key recovery threat model; their presence alone does not establish exploitable secret-key leakage.
-- **Public output must be distinguished from secret processing.** SIGENC encodes the public signature component z; fixed-versus-random differences there are not, by themselves, evidence of secret-key leakage.
-- **Norm-check boundaries deserve separate scrutiny.** T-scores near the threshold should be documented without overstating the result.
-- **The results are implementation- and setup-specific.** The evidence pertains to the tested FPGA configuration, clock frequency, sampling setup, input populations, and trace counts.
-- **Masking security is not formally established by TVLA.** The earlier documentation notes that the implementation is not formally proven secure under the robust probing model.
+- **First-order side-channel protection:** The TVLA results demonstrate the effectiveness of the implemented masking countermeasures in mitigating first-order side-channel leakage under the evaluated test conditions.
+
+- **Evaluation coverage:** The presented results cover individual security-critical hardware operations and a sequence of ML-DSA polynomial computations, including operation boundaries and share recombination.
+
+- **Initial data loading:** Threshold crossings observed during the initial Keccak memory-read phase are distinguished from the masked Keccak permutation, during which no statistically significant first-order leakage is detected.
+
+- **Public-output-dependent leakage:** Signature encoding (SIGENC) processes the public signature component `z`. Data-dependent leakage associated with encoding public values does not, by itself, establish secret-key leakage.
+
+- **Share recombination:** Operations involving recombined values, including norm checking and signature encoding, must be interpreted in the context of the processed values and their sensitivity.
+
+- **Experimental conditions:** The presented results correspond to the evaluated FPGA implementation, measurement setup, fixed-versus-random input configurations, and trace counts.
+
+- **Security guarantees:** Although the TVLA results provide experimental evidence of the effectiveness of the implemented masking countermeasures, they do not constitute a formal security proof under the robust probing model or guarantee resistance against all possible side-channel attacks.
 
 ### Changes in Version 3.0
 
-Relative to the historical v1.0–v1.2 documentation, this release adds:
+Compared to Version 2.0, Version 3.0 introduces the following improvements:
 
-1. Updated SCA-specific CW310 / PicoScope 6424E experimental setup and 156.25 MS/s sampling specification.
-2. New unprotected ML-DSA NTT, INTT, PWM, PWA, and KECCAK TVLA results using 100,000 traces.
-3. New protected ML-DSA NTT, INTT, PWM, PWA, and KECCAK TVLA results using one million traces.
-4. Protected ML-KEM operation-level NTT, INTT, PWM, and PWA plots.
-5. Sequence-level ML-DSA NTT-domain evaluation and interpretation of the norm-check and public SIGENC regions.
-6. Explicit separation of observed first-order leakage, absence of detected first-order leakage, initial data-loading activity, and public-output-dependent leakage.
+1. Extended masking coverage for security-critical polynomial computations in both ML-DSA and ML-KEM, including NTT, INTT, PWM, and PWA.
+
+2. Masking countermeasures for the Keccak permutation.
+
+3. Updated side-channel measurement setup using the SCA-specific CW310 Bergen board and PicoScope 6424E oscilloscope.
+
+4. First-order TVLA baseline results for ML-DSA with masking disabled using 100,000 power traces.
+
+5. First-order TVLA results for ML-DSA and ML-KEM with masking enabled using one million power traces.
+
+6. ML-DSA NTT-domain flow evaluation covering consecutive polynomial computations, norm checking, and signature encoding.
+
+7. Updated side-channel threat model covering ML-DSA key generation and signature generation, and ML-KEM key generation, encapsulation, and decapsulation.
+
+8. Updated randomness requirements for the implemented masking countermeasures.
