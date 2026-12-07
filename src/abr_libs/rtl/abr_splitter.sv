@@ -24,7 +24,13 @@
 // Supports MLDSA (q=8380417, 23-bit coefficients) and MLKEM (q=3329, 12-bit).
 // `ready_o` indicates when (share0_o, share1_o) are stable; the wrapper
 // uses it directly as the downstream DV strobe.
-// LFSR is external — this module consumes 96 bits of randomness per word.
+// Randomness is external: 96 bits per cycle, one 24-bit slot per coefficient.
+// The mask is derived from the rand_i word of the previous cycle and
+// registered (rand_red_q), so the data-to-share latency is unchanged and the
+// mask logic is off the data path.
+//   MLKEM: r = (R24 * q) >> 24 over the full 24-bit slot (each r in [0, q)
+//          has 5039 or 5040 preimages).
+//   MLDSA: r = R23 or R23 - q (single conditional subtraction).
 //
 //======================================================================
 
@@ -61,6 +67,7 @@ module abr_splitter
 
     logic [NTT_REG_SIZE-1:0] rand_raw        [COEFF_PER_CLK];
     logic [NTT_REG_SIZE-1:0] rand_reduced    [COEFF_PER_CLK];
+    logic [NTT_REG_SIZE-1:0] rand_red_q      [COEFF_PER_CLK];
     logic [NTT_REG_SIZE-1:0] rand_d1         [COEFF_PER_CLK];
     logic [NTT_REG_SIZE-1:0] rand_d2         [COEFF_PER_CLK];
     logic [COEFF_PER_CLK-1:0] lane_ready;
@@ -93,16 +100,26 @@ module abr_splitter
     generate
         for (i = 0; i < COEFF_PER_CLK; i++) begin : gen_lane
 
-            // --- Reduce LFSR random to [0, q-1] ---
-            // LFSR produces [0, 2^NTT_REG_SIZE-1]. add_sub_mod assumes inputs < q.
-            // Since 2^NTT_REG_SIZE-1 < 2*q for both MLDSA and MLKEM, a single
-            // conditional subtraction suffices.
-            assign rand_raw[i] = mode ? {{(NTT_REG_SIZE-MLKEM_REG_SIZE){1'b0}},
-                                         rand_coeff[i][MLKEM_REG_SIZE-1:0]}
-                                      : rand_coeff[i];
-            assign rand_reduced[i] = (rand_raw[i] >= prime) ? (rand_raw[i] - prime) : rand_raw[i];
+            // --- Map the random slot to [0, q-1] (registered) ---
+            // MLDSA: 23-bit value, one conditional subtraction (2^23-1 < 2q).
+            // MLKEM: multiply-high of the whole 24-bit slot by q (24 x 12-bit
+            // operands, 36-bit product; the operands extend to the LHS width).
+            logic [REG_SIZE+MLKEM_REG_SIZE-1:0] kem_prod;
+            assign kem_prod = rand_i[i*REG_SIZE +: REG_SIZE] * MLKEM_REG_SIZE'(MLKEM_Q);
+            assign rand_raw[i] = rand_coeff[i];
+            assign rand_reduced[i] = mode ? NTT_REG_SIZE'(kem_prod[REG_SIZE +: MLKEM_REG_SIZE])
+                                          : ((rand_raw[i] >= prime) ? (rand_raw[i] - prime) : rand_raw[i]);
 
-            // --- share1: (data - rand_reduced) mod q ---
+            always_ff @(posedge clk or negedge reset_n) begin
+                if (!reset_n)
+                    rand_red_q[i] <= '0;
+                else if (zeroize)
+                    rand_red_q[i] <= '0;
+                else
+                    rand_red_q[i] <= rand_reduced[i];
+            end
+
+            // --- share1: (data - rand_red_q) mod q ---
             abr_ntt_add_sub_mod #(
                 .REG_SIZE(NTT_REG_SIZE)
             ) u_sub (
@@ -112,14 +129,14 @@ module abr_splitter
                 .add_en_i (en_i),
                 .sub_i    (1'b1),
                 .opa_i    (data_coeff[i]),
-                .opb_i    (rand_reduced[i]),
+                .opb_i    (rand_red_q[i]),
                 .prime_i  (prime),
                 .mlkem    (mode),
                 .res_o    (share1_coeff[i]),
                 .ready_o  (lane_ready[i])
             );
 
-            // --- share0: rand_reduced delayed 2 cycles ---
+            // --- share0: the mask used for share1, delayed 2 cycles ---
             always_ff @(posedge clk or negedge reset_n) begin
                 if (!reset_n) begin
                     rand_d1[i] <= '0;
@@ -130,12 +147,14 @@ module abr_splitter
                     rand_d2[i] <= '0;
                 end
                 else begin
-                    rand_d1[i] <= rand_reduced[i];
+                    rand_d1[i] <= rand_red_q[i];
                     rand_d2[i] <= rand_d1[i];
                 end
             end
 
             assign share0_coeff[i] = rand_d2[i];
+
+            `ABR_ASSERT(SplitMaskBelowQ_A, en_i |-> rand_red_q[i] < prime, clk, !reset_n)
 
         end
     endgenerate

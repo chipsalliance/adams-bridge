@@ -73,15 +73,17 @@ package abr_ctrl_pkg;
 
     localparam ABR_LFSR_W = 64;
 
-    // Dedicated, independently-seeded LFSRs for the masked Keccak core.
-    //  - DOM multipliers: peak 800 fresh bits on Phase2Cycle1/Cycle2 (+1 aux per
-    //    round), supplied every cycle by a free-running bank so the permutation
-    //    never stalls: 13*64 = 832 >= 801 (800 rand + 1 aux).
-    //  - Message-share splitter: 64 bits/beat from a separate free-running LFSR.
-    localparam KECCAK_DOM_LFSR_DW  = ABR_LFSR_W;
-    localparam KECCAK_DOM_NUM_LFSR = 13;
-    localparam KECCAK_DOM_LFSR_W   = KECCAK_DOM_LFSR_DW * KECCAK_DOM_NUM_LFSR; // 832
-    localparam KECCAK_MSG_LFSR_W   = ABR_LFSR_W;
+    // Masked-Keccak randomness: unrolled Trivium instances (abr_prim_trivium),
+    // each seeded with its full 288-bit state. Every cycle they produce
+    // 3*289 = 867 fresh bits, of which disjoint slices supply the 800 DOM
+    // multiplier bits, the auxiliary bit and the 64-bit message mask
+    // (800 + 1 + 64 = 865). Splitting the stream over three instances bounds
+    // the unrolled update depth.
+    localparam KECCAK_PRNG_NUM     = 3;
+    localparam KECCAK_PRNG_STATE_W = 288;                                      // Trivium state
+    localparam KECCAK_PRNG_OUT_W   = 289;                                      // bits/cycle/instance
+    localparam KECCAK_RAND_W       = KECCAK_PRNG_NUM * KECCAK_PRNG_OUT_W;      // 867
+    localparam KECCAK_SEED_W       = KECCAK_PRNG_NUM * KECCAK_PRNG_STATE_W;    // 864
 
     // Two 64-bit LFSRs supply each 96-bit splitter plus 6-bit shuffle stream.
     localparam NTT_NUM_RAND_STREAMS = 2;
@@ -90,17 +92,16 @@ package abr_ctrl_pkg;
     localparam NTT_LFSR_W = ABR_LFSR_W;
     localparam NTT_RAND_W = NTT_LFSRS_PER_STREAM * NTT_LFSR_W;
 
-    // Aggregated LFSR seed delivered from the sequencer in a single struct. The
-    // NTT shuffle/split seeds are always consumed; the Keccak DOM and message-mask
-    // seeds are only consumed when SHA3 masking is enabled (their LFSR generate
-    // branch in abr_top is elided otherwise, so dom/msg prune away).
+    // Aggregated seed delivered from the sequencer in a single struct. The NTT
+    // shuffle/split seeds are always consumed; the Keccak PRNG seeds are only
+    // consumed when SHA3 masking is enabled (their generate branch in abr_top is
+    // elided otherwise, so they prune away).
     typedef struct packed {
-      logic [KECCAK_MSG_LFSR_W-1:0] msg;  // message-share splitter LFSR seed
-      logic [KECCAK_DOM_NUM_LFSR-1:0][KECCAK_DOM_LFSR_DW-1:0] dom;  // DOM multiplier LFSR bank seed
+      logic [KECCAK_PRNG_NUM-1:0][KECCAK_PRNG_STATE_W-1:0] keccak;  // Keccak PRNG state seeds
       logic [NTT_NUM_LFSR-1:0][NTT_LFSR_W-1:0]       ntt;  // NTT shuffle/split LFSR seeds
     } abr_lfsr_seed_t;
 
-    // The entropy pool is refreshed and the LFSRs are seeded by TWO SHAKE256
+    // The entropy pool is refreshed and the LFSRs/PRNGs are seeded by TWO SHAKE256
     // derivations of entropy||counter (see abr_seq). Each pass reads only rate bits
     // (<= 1088 for SHAKE256); capacity bits are never exposed. Within a pass all
     // destinations use disjoint bits, so no output bit ever serves two purposes.
@@ -114,12 +115,11 @@ package abr_ctrl_pkg;
     localparam int NTT_SEED_LSB = ENTROPY_LSB + ENTROPY_W;                  // 512
     localparam int NTT_SEED_W   = NTT_NUM_LFSR * NTT_LFSR_W;                // 256
     //
-    // Pass 2 (ABR_DEST_LFSR_SEED_REG_ID beat): DOM + message seeds, keyed by the
-    // pass-1 entropy feedback.
-    //   [ dom seeds | msg seed | unused ]
-    //   0          832        896      1088
-    localparam int DOM_SEED_LSB = 0;
-    localparam int MSG_SEED_LSB = DOM_SEED_LSB + KECCAK_DOM_LFSR_W;         // 832
+    // Pass 2 (ABR_DEST_LFSR_SEED_REG_ID beat): Keccak PRNG state seeds, keyed by
+    // the pass-1 entropy feedback.
+    //   [ keccak prng seeds | unused ]
+    //   0                  864      1088
+    localparam int KECCAK_SEED_LSB = 0;
 
     localparam SK_MEM_DEPTH = 1192;
     localparam SK_MEM_BANK_DEPTH = SK_MEM_DEPTH/2;
