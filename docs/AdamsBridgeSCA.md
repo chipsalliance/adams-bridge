@@ -13,142 +13,329 @@ See NIST FIPS 204 (ML-DSA) and NIST FIPS 203 (ML-KEM) for the pseudocode and not
 
 ## Introduction
 
-This document outlines the side-channel threats and countermeasures for the hardware implementations of ML-DSA and ML-KEM in Adams Bridge. It distinguishes between profiled and non-profiled attacks, identifies secret keys and sensitive intermediate values, and separates timing side-channel attacks from other physical attacks such as power, EM, and acoustic attacks. For ML-DSA, the model covers key generation and signature generation, excluding signature verification, which does not process secret keys. For ML-KEM, the model covers secret-key processing during key generation and decapsulation, subject to the decapsulation usage model described below.
+This document outlines the side-channel threat model and countermeasures for the hardware implementations of ML-DSA and ML-KEM in Adams Bridge. In this threat model, non-profiled side-channel attacks are considered in scope, while profiled attacks are out of scope. The model identifies sensitive assets requiring protection and distinguishes timing side-channel attacks from other physical side-channel attacks, such as power, electromagnetic (EM), and acoustic attacks. For ML-DSA, the model covers the protection of secret seeds, secret keys, and sensitive intermediate values during key generation and signature generation, excluding signature verification, which is assumed to operate on public inputs. For ML-KEM, the model covers the protection of secret seeds, secret keys, secret messages, shared secrets, and sensitive intermediate values during key generation, encapsulation, and decapsulation.
 
 ## Attack Vectors
 
 ### Profiled Attacks
 
-**Definition**: Attacks where the adversary has prior knowledge or can build a profile of the target device’s behavior under various conditions. This attack has two phases: profiling and attacking. First, the attacker has physical access to the identical device and can configure it with known keys to capture side-channel traces. Therefore, the adversary can capture multiple measurements to create templates corresponding to known keys or intermediate values. 
+**Definition**: Attacks where the adversary constructs a leakage profile of a device before attacking the target device. These attacks consist of two phases: profiling and attacking.
 
-Second, it is assumed that the adversary has sufficient knowledge about the details of the target implementation, i.e., the adversary downloads and inspects the publicly available RTL. The adversary captures one or multiple similar traces that are obtained from the device while it is executing the same inputs. The captured trace(s) go through a matching process where they are compared with pre-constructed templates, returning the label of the closest template.
+During the profiling phase, the adversary has physical access to an identical or representative device and can configure it with known keys or secret values to capture side-channel traces. The collected measurements are used to construct statistical templates or train machine learning models corresponding to known secret keys or intermediate values.
 
-**Targets**: Extraction of secret keys or private values by comparing the observed behavior with pre-constructed profiles.
+During the attack phase, the adversary captures one or more side-channel traces from the target device. The captured traces are analyzed using the pre-constructed leakage profiles to infer unknown secret values.
+
+**Targets**: Extraction of secret keys, secret seeds, or other sensitive values by comparing the observed behavior with pre-constructed leakage profiles.
+
+**Scope**: Profiled attacks are out of scope for this threat model.
 
 ### Non-Profiled Attacks
 
-**Definition**: Attacks where the adversary does not have prior knowledge or profiles and relies solely on observed behavior during cryptographic operations. The example is Correlation Power Analysis (CPA). The attacker collects many side-channel traces during the execution of cryptographic operations. These traces are then statistically analyzed to find correlations between the side-channel measurement and hypothesized intermediate values, allowing the attacker to deduce the secret keys or private values. These attacks ideally work when the targeted device is configured with only a fixed secret key, with only one series of non-adaptive observations on operations using that single key.
+**Definition**: Attacks where the adversary attempts to recover sensitive information without relying on pre-constructed leakage profiles. It is assumed that the adversary may have detailed knowledge of the target implementation, including access to the publicly available RTL.
 
-Targets: Direct extraction of private or secret values from real-time observations without prior profiling. This strategy can be particularly effective against operations with data-dependent power consumption or electromagnetic emissions.
+A common example is Correlation Power Analysis (CPA). The adversary collects side-channel traces during the execution of cryptographic operations. These traces are then statistically analyzed to identify correlations between the side-channel measurements and hypothesized intermediate values, allowing the adversary to recover secret keys or other sensitive values. Depending on the target operation and leakage characteristics, non-profiled attacks may exploit either multiple traces or a single trace.
 
-**Note**: *Non-profiled attacks are considered more powerful than profiled attacks since they can eliminate the effect of noise. The success rate is a matter of the number of collected traces rather than solely relying on platform conditions, and therefore their countermeasures are more limited and expensive*
+**Targets**: Extraction of secret keys, secret seeds, secret messages, shared secrets, or sensitive intermediate values without prior device profiling. These attacks exploit data-dependent leakage, such as variations in power consumption or electromagnetic emissions.
 
-**Note**: *Adams Bridge supports both hedged and deterministic ML-DSA signing; Caliptra uses deterministic signing. This threat model covers the side-channel attack vectors for the deterministic version of ML-DSA. Since the deterministic version covers all profiled and non-profiled attack vectors of hedged, this threat model covers a superset of the hedged version of ML-DSA. For simplicity, this document illustrates the main difference between hedged and deterministic versions of the algorithm as given by: the hedged version generates Ro prime with fresh randomness for each signature. As a result, the private intermediate values derived from this randomness are not considered for non-profiled attack. ML-KEM is covered separately, subject to the decapsulation usage model described below.*
+**Note**: *Non-profiled attacks do not require a separate profiling phase or access to a representative device with known secret values. For statistical side-channel attacks, increasing the number of collected traces can reduce the impact of measurement noise and improve attack effectiveness. Therefore, countermeasures should address exploitable data-dependent leakage rather than relying solely on measurement noise.*
+
+**Note**: *Adams Bridge supports both hedged and deterministic ML-DSA signing; Caliptra uses deterministic signing. This threat model focuses on non-profiled side-channel attack vectors associated with deterministic ML-DSA signing. In deterministic signing, the same secret key and message result in the same signing seed (ρ′), allowing repeated observations of the corresponding sensitive intermediate values. In hedged signing, fresh randomness is incorporated into the derivation of ρ′ for each signature, reducing the effectiveness of attacks that rely on repeated observations of identical sensitive intermediate values. However, fresh randomness does not eliminate all non-profiled side-channel attack vectors, including single-trace attacks.*
 
 ## Private and Secret Values
 
 ### Secret Keys
 
-All secret keys are considered private and must be protected from both profiled and non-profiled attacks.
+All secret keys and their sensitive components must be protected against non-profiled side-channel attacks.
+
+- **ML-DSA**: Secret key components such as `s1`, `s2`, `t0`, and `K`, which are generated during key generation and processed during signature generation.
+- **ML-KEM**: The secret polynomial vector `s`, which is generated during key generation and processed during decapsulation.
 
 ### Private Values
 
-Private values include intermediate variables that can provide information about the secret keys if recovered. Although private values are not always secret, their recovery can reveal significant information about the secret keys.
+Private values include secret seeds, secret messages, shared secrets, secret randomness, and sensitive intermediate values processed during cryptographic operations. These values must be protected against non-profiled side-channel attacks because their recovery may directly expose sensitive information or reveal information about secret keys.
+
+Examples of private values include:
+
+- **ML-DSA Key Generation**:
+  - `ξ`: Secret input seed used to generate the key pair.
+  - `ρ′`: Secret seed used to generate the secret polynomial vectors `s1` and `s2`.
+
+- **ML-DSA Signature Generation**:
+  - `ρ′`: Secret signing seed used to generate the masking vector `y`.
+  - `y`: Secret masking vector used during signature generation.
+  - `c·s1`, `c·s2`, and `c·t0`: Sensitive intermediate polynomial products involving secret key components.
+
+- **ML-KEM Key Generation**:
+  - `d`: Secret input seed used to generate the key pair.
+  - `σ`: Secret seed used to generate the secret and error polynomial vectors `s` and `e`.
+  - `e`: Secret error polynomial vector.
+
+- **ML-KEM Encapsulation**:
+  - `m`: Secret random message used to derive the shared secret and encryption randomness.
+  - `r`: Secret encryption randomness used to generate the ciphertext.
+  - `K`: Shared secret.
+  - `y`, `e1`, and `e2`: Sensitive ephemeral polynomial vectors and error values.
+
+- **ML-KEM Decapsulation**:
+  - `m′`: Recovered secret message.
+  - `r′`: Reconstructed encryption randomness.
+  - `K′`: Candidate shared secret derived from the recovered message.
+  - Sensitive intermediate values generated during decryption and re-encryption.
+
+**Note**: *The protection of private values is not limited to values that directly reveal secret keys. Values that expose secret seeds, secret messages, shared secrets, or other sensitive cryptographic information must also be protected.*
 
 ## Threat Coverage
 
 ### Physical Side-Channel Attacks
 
-**Types Covered:** Power analysis, electromagnetic (EM) analysis, and acoustic analysis.
+**Types Covered**: Non-profiled power analysis, electromagnetic (EM) analysis, and acoustic analysis.
 
-**Scope:** All operations involved in key generation and signature generation.
+**Scope**: All operations involving secret or private values during ML-DSA key generation and signature generation, and ML-KEM key generation, encapsulation, and decapsulation.
 
-**Countermeasures:** Combined masking and shuffling techniques to obscure power and EM signatures, and careful design to mitigate acoustic leakage.
+**Countermeasures**: Masking techniques to mitigate data-dependent physical side-channel leakage during sensitive cryptographic operations.
 
 ### Timing Side-Channel Attacks
 
-**Scope**: All operations in key generation and signature generation.
+**Scope**: All operations involved in ML-DSA key generation and signature generation, and ML-KEM key generation, encapsulation, and decapsulation.
 
-**Objective**: Ensure no variation in timing of any externally visible events that could reveal private values.
+**Objective**: Prevent timing variations in externally visible events that could reveal secret or private values.
 
-**Approach**: Implement constant-time execution for operations involving private values, while allowing non-constant-time execution for other operations that do not involve private values, as permitted by the applicable FIPS specification.
+**Approach**: Implement constant-time execution for operations involving secret or private values, while allowing variable-time execution for operations whose timing depends only on public information. Any algorithm-specific timing variations must be evaluated to determine whether they reveal sensitive information.
 
-## ML-DSA Key Generation
+## ML-DSA Side-Channel Countermeasures
 
-### Timing Side-Channel Attack Mitigation
+### Key Generation
 
-The key generation implementation does not have any operations whose execution time varies based on private values. Ensures that no information about private values is leaked through timing variations.
+#### Timing Side-Channel Attack Mitigation
 
-### Physical Side-Channel Attack Mitigation
+ML-DSA key generation processes a secret input seed (`ξ`) to generate the public and secret key pair. The execution time of operations involving the secret seed, secret key components, and sensitive intermediate values must be independent of these values.
 
-The key generation operation does not have a non-profiled attack vector since its nature is inherently secure against CPA-style attacks. This is because non-profiled attacks require multiple traces captured while constant secret or private values are being processed. Additionally, the attacker needs to either control or observe different inputs or outputs such that the side-channel measurement can be differentiated. Although key generation can be executed multiple times to satisfy the first condition of CPA, the second condition is not satisfied because each execution works with the same inputs and generates the same output. If the attacker needs to satisfy the second condition and feed the key generation with different inputs, this condition dissatisfies the first condition of CPA since the secret changes for each different input.
+Operations involving only public values may have variable execution times, provided that their timing behavior does not reveal information about secret or private values.
 
-## ML-DSA Signature Generation
+#### Physical Side-Channel Attack Mitigation
 
-### Timing Side-Channel Attack Mitigation
+ML-DSA key generation involves several sensitive operations, including secret seed expansion, secret polynomial sampling, polynomial transformations, and polynomial arithmetic.
 
-Signature generation involves several steps where private values are processed. To mitigate timing side-channel attacks, we focus on ensuring that the execution time of these operations does not vary based on private values. We have timing variation only in signature validity checks. Validity check mechanism’s timing side-channel analysis is given by:
+The primary sensitive values include:
 
-#### *Validity Checks:*
+- Secret input seed (`ξ`).
+- Secret seed (`ρ′`) used to generate the secret polynomial vectors.
+- Secret polynomial vectors (`s1` and `s2`).
+- Secret key components (`K` and `t0`).
+- Sensitive intermediate values derived from these secret values.
 
-**First Validity Check**: This check involves conditions based on z and r0 (see FIPS 204:Algorithm 2:21-23). These checks are performed to ensure that the time taken does not vary based on the values of z and r0. If a condition fails, the signature routine iterates again. In our case, the implementation does not return a rejected signature and does not write the rejected signature to any location accessible by firmware.
+Although conventional multi-trace CPA typically requires repeated operations involving a fixed secret and varying known inputs, changing the input seed during key generation also changes the derived secret values. This limits the applicability of conventional fixed-secret CPA.
 
-The threat model assumes that having information about the result of the first validity check reveals partial information about the boundaries of r0. Specifically, it indicates whether r0 is less than gamma2 \- beta. Although r0 is a private polynomial, knowing partial information about r0 does not reveal the secret. This is because r0 is generated through an operation involving subtraction and multiplication.
+However, key generation remains vulnerable to other non-profiled side-channel attacks, including single-trace and horizontal attacks. Repeated executions with the same secret seed may also reduce the impact of measurement noise.
 
-The operation consists of one secret polynomial undergoing subtraction with a polynomial that is the product of a secret and public information. This multiplication blinds the public information, making the product a private value. Consequently, r0 is a product of two private values. Even though knowing r0 would require solving an NP-hard problem to recover the secret, the execution time of the validity check only reveals partial information about r0.
+Masking countermeasures are used to protect sensitive computations during key generation, including secret-dependent polynomial transformations and arithmetic operations.
 
-**Second Validity Check:** The second validity check also involves two conditions (see FIPS 204:Algorithm 2:27). The second condition, when true, is public. The first condition involves ct0, which is a blind value due to the multiplication. However, knowing the boundaries of this product can reveal information about the private value.
+### Signature Generation
 
-To prevent leaking coefficient-wise information about ct0, our design performs a full check of ct0 before returning the validity check result, rather than returning immediately after the first rejected coefficient. This approach ensures that the attacker cannot gain detailed coefficient-wise information about ct0. Instead, the attacker only knows that at least one coefficient of ct0 is less than gamma2.
+Adams Bridge supports both hedged and deterministic ML-DSA signing; Caliptra uses deterministic signing. This threat model focuses on deterministic ML-DSA signing.
 
-By performing a full check, the design prevents timing variations that could reveal partial information about the private value ct0. The attacker is forced to solve the algebraic equation involving ct0 with the limited information that at least one coefficient is less than gamma2, making it significantly harder to extract useful private information.
+In deterministic signing, the same secret key and message result in the same signing seed (`ρ′`). In hedged signing, fresh randomness is incorporated into the derivation of the signing seed for each signature.
 
-### Physical Side-Channel Attack Mitigation
+Although fresh randomness reduces the effectiveness of attacks relying on repeated observations of identical sensitive intermediate values, it does not eliminate all non-profiled side-channel attack vectors.
 
-The threat model assumes that signature generation is vulnerable to non-profiled attack vectors. This is because an attacker can sign multiple different messages with a constant secret, allowing them to perform side-channel analysis. Therefore, the document focuses on the operations where a known message (c) or a known matrix (A) interacts directly and purely with secret or private values:
+#### Timing Side-Channel Attack Mitigation
 
-Identified Vulnerable Operations:
+Signature generation involves several operations that process secret key components and sensitive intermediate values. Operations involving these values must be designed to prevent secret-dependent timing leakage.
 
-Point-wise Multiplication: Operations involving cs1, cs2, ct0, and Ay.
+The ML-DSA signature generation algorithm includes validity checks that may cause the signing procedure to repeat. Consequently, the overall execution time of signature generation may vary depending on the number of signing attempts.
 
-To mitigate these vulnerabilities, the following strategies are employed:
+##### Validity Checks
 
-* Masking Countermeasures: Applied specifically to Point-wise Multiplication (PWM) operations. These countermeasures ensure that the output values are blinded, as the public value c is multiplied with secrets such as t0, s1, and s2. In addition to the point-wise multiplication, the first stage of inverse-NTT is also masked. 
-* Special Case for A and y Multiplication: Although A is publicly known, the attacker cannot update A without updating the secret keys. Consequently, the multiplication of A with y is not subject to CPAs if A remains constant for given secret key. Therefore, Version 1.0 does not employ masking countermeasures for the A·y operation. However, this operation will be masked in future versions.
-* Shuffling Techniques: Employed for other operations that are required before or after PWM multiplication, including NTT, pointwise addition, and subtraction. Shuffling helps to randomize the order of these operations, further obscuring any potential side-channel leakage. Additionally, the norm check operation is also protected using shuffling, as it can reveal information about the rejection process during signature generation. By randomizing the coefficient order, shuffling mitigates the risk of identifying which specific coefficient causes the signature rejection.
+**First Validity Check**: This check involves the polynomial vectors `z` and `r0`. The implementation must prevent coefficient-dependent timing variations during the evaluation of these values.
 
-**Note**: Masking and shuffling require randomness entropy, which is obtained using PRNGs assumed to be anti-tampered.
+Rejected signatures must not be returned or written to locations accessible by firmware.
 
-### Operations Protected with Masking
+**Second Validity Check**: This check involves the polynomial product `c·t0` and the number of nonzero coefficients in the hint vector.
 
-Point-wise multiplication and the first state of inverse NTT.
+To prevent coefficient-wise timing leakage from `c·t0`, the implementation performs a full coefficient check rather than terminating immediately when an invalid coefficient is detected.
 
-### Operations Protected with Hiding
+Although full coefficient checks prevent early termination from revealing the location of invalid coefficients, the overall number of signing attempts may remain externally observable. The security implications of this timing variation must be considered separately.
 
-NTT, point-wise addition and point-wise subtraction.
+#### Physical Side-Channel Attack Mitigation
 
-## ML-KEM Decapsulation Usage Model
+Signature generation is vulnerable to non-profiled side-channel attacks because an adversary may observe multiple signing operations performed with the same secret key and different messages.
 
-The ML-KEM side-channel countermeasures assume the **ephemeral decapsulation-key usage model** defined in [AdamsBridge_MLKEM.md — Usage Model Restriction: Decapsulation Key Reuse](./AdamsBridge_MLKEM.md#usage-model-restriction-decapsulation-key-reuse).
+The primary sensitive computations include:
 
-Multi-query chosen-ciphertext side-channel attacks need many decapsulations under the same decapsulation key. These include plaintext-checking and decryption-failure oracle attacks on the Fujisaki–Okamoto re-encryption and comparison. Such attacks are **outside the threat model** covered by this document.
+- Derivation of the secret signing seed (`ρ′`).
+- Generation of the secret masking vector (`y`).
+- Polynomial multiplication involving the public matrix `A` and the secret vector `y`.
+- Polynomial multiplication involving the challenge polynomial `c` and secret key components (`s1`, `s2`, and `t0`).
+- Polynomial addition and subtraction involving sensitive intermediate values.
+- Polynomial transformations involving secret or private values.
+- Norm checks involving sensitive polynomial coefficients.
 
-They are mitigated by the usage model, which the integrator (firmware or protocol layer) enforces:
-- single-use decapsulation keys; or
-- bounded reuse with key rotation when a decapsulation fails.
+Masking countermeasures are used to mitigate data-dependent leakage during sensitive polynomial computations.
 
-Consistent with FIPS 203 implicit rejection, the hardware neither tracks key reuse nor exposes a decapsulation-failure indication.
+The protection of signature generation is not limited to operations involving a public value and a secret value. Operations involving only secret or private values must also be considered, particularly against single-trace and horizontal side-channel attacks.
 
-# Attack Vectors
+### Signature Verification
 
-| Attack Type | Definition & Assumptions | Targets | Countermeasures |
-| :---- | :---- | :---- | :---- |
-| Profiled Attacks | Adversary has prior knowledge or can build a profile of the target device’s behavior. The attack has profiling and attacking phases. | Extraction of secret keys or private values by comparing observed behavior with pre-constructed profiles. | Masking and hiding techniques. |
-| Non-Profiled Attacks | Adversary relies solely on observed behavior during cryptographic operations (e.g., CPA). | Direct extraction of private or secret values from real-time observations without prior profiling. | Masking countermeasures; use of PRGNs for randomness entropy. |
+Signature verification is excluded from this threat model under the assumption that the public key, signature, and message are public.
 
-# Private and Secret Values
+## ML-KEM Side-Channel Countermeasures
 
-| Value Type | Description | Protection Requirements |
-| :---- | :---- | :---- |
-| Secret Keys | All secret keys are considered private and must be protected from non-profiled attacks. | Must be protected from any form of leakage; ensure no direct correlation with physical measurements. |
-| Private Values | Intermediate variables that can reveal significant information about secret keys if recovered. | Protect against non-profiled attacks; apply masking and shuffling. |
+### Key Generation
 
-# Threat Coverage
+#### Timing Side-Channel Attack Mitigation
 
-| Attack Type | Scope | Countermeasures |
-| :---- | :---- | :---- |
-| Physical Side-Channel Attacks | Power analysis, electromagnetic (EM) analysis, and acoustic analysis for all key generation and signature generation operations. | Combined masking and shuffling techniques; careful design to mitigate acoustic leakage. |
-| Timing Side-Channel Attacks | All operations in key generation and signature generation. | Constant-time execution for operations involving private values; ensure no timing variations. |
+ML-KEM key generation processes a secret input seed (`d`) and generates the encapsulation and decapsulation key pair.
+
+Operations involving secret seeds, secret polynomial vectors, error polynomial vectors, and sensitive intermediate values must be designed to prevent secret-dependent timing variations.
+
+Operations involving only public values may have variable execution times, provided that their timing behavior does not reveal secret or private values.
+
+#### Physical Side-Channel Attack Mitigation
+
+ML-KEM key generation involves sensitive operations, including secret seed expansion, secret polynomial sampling, polynomial transformations, and polynomial arithmetic.
+
+The primary sensitive values include:
+
+- Secret input seed (`d`).
+- Secret seed (`σ`) used to generate secret and error polynomial vectors.
+- Secret polynomial vector (`s`).
+- Secret error polynomial vector (`e`).
+- Sensitive intermediate values derived from these secret values.
+
+As with ML-DSA key generation, changing the input seed changes the derived secret values, limiting the applicability of conventional fixed-secret CPA.
+
+However, this does not eliminate non-profiled side-channel attack vectors. Secret-dependent computations must also be protected against single-trace and horizontal attacks.
+
+Masking countermeasures are used to protect sensitive polynomial transformations and arithmetic operations during key generation.
+
+### Encapsulation
+
+#### Timing Side-Channel Attack Mitigation
+
+ML-KEM encapsulation processes a secret random message (`m`) and derives the shared secret (`K`) and encryption randomness (`r`).
+
+Operations involving these values and their sensitive intermediate values must be designed to prevent secret-dependent timing variations.
+
+Although the encapsulation key is public, the confidentiality of the secret message, encryption randomness, and shared secret must be maintained throughout the encapsulation operation.
+
+#### Physical Side-Channel Attack Mitigation
+
+ML-KEM encapsulation does not process a long-term secret key. However, it processes secret values whose recovery may compromise the confidentiality of the shared secret.
+
+The primary sensitive values include:
+
+- Secret random message (`m`).
+- Secret encryption randomness (`r`).
+- Shared secret (`K`).
+- Secret ephemeral polynomial vector (`y`).
+- Secret error values (`e1` and `e2`).
+- Sensitive intermediate values generated during encryption.
+
+The primary sensitive computations include:
+
+- Derivation of the shared secret and encryption randomness.
+- Generation of ephemeral secret and error polynomials.
+- Polynomial multiplication involving public and secret polynomial values.
+- Polynomial transformations involving sensitive polynomial values.
+- Polynomial addition involving secret messages and sensitive intermediate values.
+
+Masking countermeasures are used to protect sensitive polynomial computations during encapsulation.
+
+Although fresh secret randomness is used for each encapsulation, single-trace and horizontal side-channel attacks remain within the scope of this threat model.
+
+### Decapsulation
+
+#### Decapsulation Usage Model
+
+The ML-KEM side-channel countermeasures assume the ephemeral decapsulation-key usage model defined in [AdamsBridge_MLKEM.md — Usage Model Restriction: Decapsulation Key Reuse](./AdamsBridge_MLKEM.md#usage-model-restriction-decapsulation-key-reuse).
+
+Multi-query chosen-ciphertext side-channel attacks requiring repeated decapsulation operations under the same decapsulation key are outside the scope of this threat model.
+
+The decapsulation-key usage restrictions must be enforced by the integrator at the firmware or protocol level.
+
+#### Timing Side-Channel Attack Mitigation
+
+ML-KEM decapsulation processes the secret decapsulation key and the received ciphertext to derive the shared secret.
+
+Operations involving the secret key, recovered secret message, shared secret, and sensitive intermediate values must be designed to prevent secret-dependent timing variations.
+
+Externally visible timing behavior must not reveal information about sensitive values processed during decryption and re-encryption.
+
+#### Physical Side-Channel Attack Mitigation
+
+ML-KEM decapsulation involves computations where publicly observable ciphertext values interact with secret key components.
+
+The primary sensitive values include:
+
+- Secret polynomial vector (`s`).
+- Recovered secret message (`m′`).
+- Reconstructed encryption randomness (`r′`).
+- Candidate shared secret (`K′`).
+- Sensitive intermediate values generated during decryption and re-encryption.
+
+The primary sensitive computations include:
+
+- Polynomial multiplication involving ciphertext values and secret key components.
+- Polynomial transformations involving secret or private values.
+- Polynomial addition and subtraction involving sensitive intermediate values.
+- Recovery of the secret message.
+- Derivation of the shared secret and encryption randomness.
+
+Masking countermeasures are used to protect sensitive polynomial computations during decapsulation.
+
+The decapsulation-key usage model limits attack scenarios involving repeated observations under the same secret key. However, sensitive computations must also be protected against non-profiled attacks that do not require repeated decapsulation operations.
+
+## Hardware-Level Side-Channel Countermeasures
+
+### Polynomial Arithmetic
+
+Masking countermeasures are used to protect sensitive polynomial computations shared by ML-DSA and ML-KEM.
+
+The protected polynomial operations include:
+
+- Number Theoretic Transform (NTT).
+- Inverse Number Theoretic Transform (INTT).
+- Point-wise Multiplication (PWM).
+- Point-wise Addition (PWA).
+
+Sensitive polynomial values are represented using masked shares during protected computations. The masking implementation must prevent the direct exposure of unmasked secret values and mitigate leakage arising from the processing of individual shares.
+
+### Keccak
+
+Keccak is used during ML-DSA and ML-KEM operations for secret seed expansion, randomness derivation, and shared secret generation.
+
+When Keccak processes secret or private values, its internal state and intermediate computations may contain sensitive information.
+
+Masking countermeasures are used to protect sensitive computations within the Keccak permutation.
+
+The protection requirements also include sensitive data absorption, state initialization, and output processing. Masking the Keccak permutation alone does not guarantee the protection of sensitive values outside the masked computation.
+
+### Randomness Requirements
+
+The effectiveness of masking countermeasures depends on the quality, freshness, and independence of the randomness used to generate and process masked shares.
+
+Pseudo-random number generators (PRNGs) used for masking must provide sufficient randomness to meet the requirements of the protected operations.
+
+The masking implementation must prevent:
+
+- Unintended reuse of masking randomness.
+- Correlation between masks used in different sensitive computations.
+- Predictable masking randomness resulting from repeated initialization.
+- Unintended recombination of masked shares during sensitive computations.
+
+The generation, distribution, and consumption of masking randomness must be considered part of the side-channel security design.
+
+### Summary of Protected Operations
+
+| Hardware Operation | Countermeasure | Protection Objective |
+| :--- | :--- | :--- |
+| NTT | Masking | Protect sensitive polynomial transformations. |
+| INTT | Masking | Protect sensitive inverse polynomial transformations. |
+| Point-wise Multiplication (PWM) | Masking | Protect polynomial products involving secret or private values. |
+| Point-wise Addition (PWA) | Masking | Protect polynomial additions involving sensitive values. |
+| Keccak Permutation | Masking | Protect sensitive internal state and permutation computations. |
+
+**Note**: *The protection of individual hardware operations does not guarantee the side-channel security of the complete cryptographic operation. Sensitive data transfers, memory accesses, transitions between protected operations, and the handling of masked shares must also be considered.*
 
 
 # Side-Channel Analysis (SCA) — TVLA Results for ML-KEM & ML-DSA
