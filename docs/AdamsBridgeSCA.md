@@ -1,19 +1,19 @@
 ![OCP Logo](./images/OCP_logo.png)
 
-<p style="text-align: center;">Side-Channel Countermeasures for Adam’s Bridge Accelerator</p>
+<p style="text-align: center;">Side-Channel Countermeasures for Adams Bridge Accelerator</p>
 
 <p style="text-align: center;">Version 3.0</p>
 
 <div style="page-break-after: always"></div>
 
 
-See NIST FIPS 204 (ML-DSA) and NIST FIPS 203 (ML-KEM) for the pseudocode and notation.
+See NIST FIPS 204 (Module-Lattice-Based Digital Signature Algorithm, ML-DSA) and NIST FIPS 203 (Module-Lattice-Based Key-Encapsulation Mechanism, ML-KEM) for the pseudocode and notation.
 
 # Threat Model for Securing Adams Bridge Against Side-Channel Attacks
 
 ## Introduction
 
-This document outlines the side-channel threat model and countermeasures for the hardware implementations of ML-DSA and ML-KEM in Adams Bridge. In this threat model, non-profiled side-channel attacks are considered in scope, while profiled attacks are out of scope. The model identifies sensitive assets requiring protection and distinguishes timing side-channel attacks from other physical side-channel attacks, such as power, electromagnetic (EM), and acoustic attacks. For ML-DSA, the model covers the protection of secret seeds, secret keys, and sensitive intermediate values during key generation and signature generation, excluding signature verification, which is assumed to operate on public inputs. For ML-KEM, the model covers the protection of secret seeds, secret keys, secret messages, shared secrets, and sensitive intermediate values during key generation, encapsulation, and decapsulation.
+This document outlines the side-channel threat model and countermeasures for the hardware implementations of the post-quantum cryptography (PQC) algorithms ML-DSA and ML-KEM in Adams Bridge. In this threat model, non-profiled side-channel attacks are considered in scope, while profiled attacks are out of scope. The model identifies sensitive assets requiring protection and distinguishes timing side-channel attacks from other physical side-channel attacks, such as power, electromagnetic (EM), and acoustic attacks. For ML-DSA, the model covers the protection of secret seeds, secret keys, and sensitive intermediate values during key generation and signature generation, excluding signature verification, which is assumed to operate on public inputs. For ML-KEM, the model covers the protection of secret seeds, secret keys, secret messages, shared secrets, and sensitive intermediate values during key generation, encapsulation, and decapsulation.
 
 ## Attack Vectors
 
@@ -31,15 +31,15 @@ During the attack phase, the adversary captures one or more side-channel traces 
 
 ### Non-Profiled Attacks
 
-**Definition**: Attacks where the adversary attempts to recover sensitive information without relying on pre-constructed leakage profiles. It is assumed that the adversary may have detailed knowledge of the target implementation, including access to the publicly available RTL.
+**Definition**: Attacks where the adversary attempts to recover sensitive information without relying on pre-constructed leakage profiles. The threat model assumes that the adversary may have detailed knowledge of the target implementation, potentially even having access to the register-transfer level (RTL) design.
 
-A common example is Correlation Power Analysis (CPA). The adversary collects side-channel traces during the execution of cryptographic operations. These traces are then statistically analyzed to identify correlations between the side-channel measurements and hypothesized intermediate values, allowing the adversary to recover secret keys or other sensitive values. Depending on the target operation and leakage characteristics, non-profiled attacks may exploit either multiple traces or a single trace.
+Depending on the target operation and leakage characteristics, non-profiled attacks may exploit multiple traces or a single trace. In conventional Correlation Power Analysis (CPA), measurements collected across multiple executions are statistically analyzed to identify correlations with hypothesized intermediate values. Horizontal side-channel analysis, on the other hand, exploits repeated computations and data-dependent leakage within a single trace.
 
-**Targets**: Extraction of secret keys, secret seeds, secret messages, shared secrets, or sensitive intermediate values without prior device profiling. These attacks exploit data-dependent leakage, such as variations in power consumption or electromagnetic emissions.
+**Targets**: Secret keys, secret seeds, secret messages, shared secrets, and sensitive intermediate values.
 
-**Note**: *Non-profiled attacks do not require a separate profiling phase or access to a representative device with known secret values. For statistical side-channel attacks, increasing the number of collected traces can reduce the impact of measurement noise and improve attack effectiveness. Therefore, countermeasures should address exploitable data-dependent leakage rather than relying solely on measurement noise.*
+**Note**: *Increasing the number of observations in statistical side-channel attacks can reduce the impact of measurement noise and improve attack effectiveness. Therefore, countermeasures should address exploitable data-dependent leakage rather than relying solely on measurement noise.*
 
-**Note**: *Adams Bridge supports both hedged and deterministic ML-DSA signing; Caliptra uses deterministic signing. This threat model focuses on non-profiled side-channel attack vectors associated with deterministic ML-DSA signing. In deterministic signing, the same secret key and message result in the same signing seed (ρ′), allowing repeated observations of the corresponding sensitive intermediate values. In hedged signing, fresh randomness is incorporated into the derivation of ρ′ for each signature, reducing the effectiveness of attacks that rely on repeated observations of identical sensitive intermediate values. However, fresh randomness does not eliminate all non-profiled side-channel attack vectors, including single-trace attacks.*
+**Note**: *ML-DSA supports two signing modes: deterministic and hedged signing. In deterministic signing, the same secret key and message result in the same signing seed (ρ′′), allowing repeated observations of sensitive intermediate values. In hedged signing, fresh randomness is incorporated into the derivation of ρ′′ for each signature, reducing the effectiveness of attacks that rely on repeated observations of identical intermediate values. However, fresh randomness does not eliminate all side-channel attack vectors, including single-trace attacks. Adams Bridge supports both signing modes. Since Caliptra integrates Adams Bridge and uses deterministic signing, this threat model focuses on deterministic ML-DSA signing.*
 
 ## Private and Secret Values
 
@@ -47,48 +47,15 @@ A common example is Correlation Power Analysis (CPA). The adversary collects sid
 
 All secret keys and their sensitive components must be protected against non-profiled side-channel attacks.
 
-- **ML-DSA**: Secret key components such as `s1`, `s2`, `t0`, and `K`, which are generated during key generation and processed during signature generation.
-- **ML-KEM**: The secret polynomial vector `s`, which is generated during key generation and processed during decapsulation.
-
 ### Private Values
 
 Private values include secret seeds, secret messages, shared secrets, secret randomness, and sensitive intermediate values processed during cryptographic operations. These values must be protected against non-profiled side-channel attacks because their recovery may directly expose sensitive information or reveal information about secret keys.
-
-Examples of private values include:
-
-- **ML-DSA Key Generation**:
-  - `ξ`: Secret input seed used to generate the key pair.
-  - `ρ′`: Secret seed used to generate the secret polynomial vectors `s1` and `s2`.
-
-- **ML-DSA Signature Generation**:
-  - `ρ′`: Secret signing seed used to generate the masking vector `y`.
-  - `y`: Secret masking vector used during signature generation.
-  - `c·s1`, `c·s2`, and `c·t0`: Sensitive intermediate polynomial products involving secret key components.
-
-- **ML-KEM Key Generation**:
-  - `d`: Secret input seed used to generate the key pair.
-  - `σ`: Secret seed used to generate the secret and error polynomial vectors `s` and `e`.
-  - `e`: Secret error polynomial vector.
-
-- **ML-KEM Encapsulation**:
-  - `m`: Secret random message used to derive the shared secret and encryption randomness.
-  - `r`: Secret encryption randomness used to generate the ciphertext.
-  - `K`: Shared secret.
-  - `y`, `e1`, and `e2`: Sensitive ephemeral polynomial vectors and error values.
-
-- **ML-KEM Decapsulation**:
-  - `m′`: Recovered secret message.
-  - `r′`: Reconstructed encryption randomness.
-  - `K′`: Candidate shared secret derived from the recovered message.
-  - Sensitive intermediate values generated during decryption and re-encryption.
-
-**Note**: *The protection of private values is not limited to values that directly reveal secret keys. Values that expose secret seeds, secret messages, shared secrets, or other sensitive cryptographic information must also be protected.*
 
 ## Threat Coverage
 
 ### Physical Side-Channel Attacks
 
-**Types Covered**: Non-profiled power analysis, electromagnetic (EM) analysis, and acoustic analysis.
+**Types Covered**: Non-profiled power analysis, EM analysis, and acoustic analysis.
 
 **Scope**: All operations involving secret or private values during ML-DSA key generation and signature generation, and ML-KEM key generation, encapsulation, and decapsulation.
 
@@ -108,7 +75,7 @@ Examples of private values include:
 
 #### Timing Side-Channel Attack Mitigation
 
-ML-DSA key generation processes a secret input seed (`ξ`) to generate the public and secret key pair. The execution time of operations involving the secret seed, secret key components, and sensitive intermediate values must be independent of these values.
+ML-DSA key generation processes a secret input seed to generate the public and secret key pair. The execution time of operations involving secret seeds, secret key components, and sensitive intermediate values must be independent of these values.
 
 Operations involving only public values may have variable execution times, provided that their timing behavior does not reveal information about secret or private values.
 
@@ -116,27 +83,15 @@ Operations involving only public values may have variable execution times, provi
 
 ML-DSA key generation involves several sensitive operations, including secret seed expansion, secret polynomial sampling, polynomial transformations, and polynomial arithmetic.
 
-The primary sensitive values include:
-
-- Secret input seed (`ξ`).
-- Secret seed (`ρ′`) used to generate the secret polynomial vectors.
-- Secret polynomial vectors (`s1` and `s2`).
-- Secret key components (`K` and `t0`).
-- Sensitive intermediate values derived from these secret values.
-
 Although conventional multi-trace CPA typically requires repeated operations involving a fixed secret and varying known inputs, changing the input seed during key generation also changes the derived secret values. This limits the applicability of conventional fixed-secret CPA.
 
 However, key generation remains vulnerable to other non-profiled side-channel attacks, including single-trace and horizontal attacks. Repeated executions with the same secret seed may also reduce the impact of measurement noise.
 
-Masking countermeasures are used to protect sensitive computations during key generation, including secret-dependent polynomial transformations and arithmetic operations.
+Masking countermeasures are used to protect sensitive polynomial transformations and arithmetic operations during key generation.
 
 ### Signature Generation
 
-Adams Bridge supports both hedged and deterministic ML-DSA signing; Caliptra uses deterministic signing. This threat model focuses on deterministic ML-DSA signing.
-
-In deterministic signing, the same secret key and message result in the same signing seed (`ρ′`). In hedged signing, fresh randomness is incorporated into the derivation of the signing seed for each signature.
-
-Although fresh randomness reduces the effectiveness of attacks relying on repeated observations of identical sensitive intermediate values, it does not eliminate all non-profiled side-channel attack vectors.
+As described in the attack vectors section, this threat model focuses on deterministic ML-DSA signing, which is used by Caliptra.
 
 #### Timing Side-Channel Attack Mitigation
 
@@ -164,12 +119,11 @@ Signature generation is vulnerable to non-profiled side-channel attacks because 
 
 The primary sensitive computations include:
 
-- Derivation of the secret signing seed (`ρ′`).
+- Derivation of the secret signing seed.
 - Generation of the secret masking vector (`y`).
 - Polynomial multiplication involving the public matrix `A` and the secret vector `y`.
 - Polynomial multiplication involving the challenge polynomial `c` and secret key components (`s1`, `s2`, and `t0`).
-- Polynomial addition and subtraction involving sensitive intermediate values.
-- Polynomial transformations involving secret or private values.
+- Polynomial transformations, additions, and subtractions involving sensitive values.
 - Norm checks involving sensitive polynomial coefficients.
 
 Masking countermeasures are used to mitigate data-dependent leakage during sensitive polynomial computations.
@@ -186,27 +140,19 @@ Signature verification is excluded from this threat model under the assumption t
 
 #### Timing Side-Channel Attack Mitigation
 
-ML-KEM key generation processes a secret input seed (`d`) and generates the encapsulation and decapsulation key pair.
+ML-KEM key generation processes a secret input seed to generate the encapsulation and decapsulation key pair.
 
-Operations involving secret seeds, secret polynomial vectors, error polynomial vectors, and sensitive intermediate values must be designed to prevent secret-dependent timing variations.
+Operations involving secret seeds, secret and error polynomial vectors, and sensitive intermediate values must be designed to prevent secret-dependent timing variations.
 
-Operations involving only public values may have variable execution times, provided that their timing behavior does not reveal secret or private values.
+Operations involving only public values may have variable execution times, provided that their timing behavior does not reveal information about secret or private values.
 
 #### Physical Side-Channel Attack Mitigation
 
-ML-KEM key generation involves sensitive operations, including secret seed expansion, secret polynomial sampling, polynomial transformations, and polynomial arithmetic.
-
-The primary sensitive values include:
-
-- Secret input seed (`d`).
-- Secret seed (`σ`) used to generate secret and error polynomial vectors.
-- Secret polynomial vector (`s`).
-- Secret error polynomial vector (`e`).
-- Sensitive intermediate values derived from these secret values.
+ML-KEM key generation involves sensitive operations, including secret seed expansion, secret and error polynomial sampling, polynomial transformations, and polynomial arithmetic.
 
 As with ML-DSA key generation, changing the input seed changes the derived secret values, limiting the applicability of conventional fixed-secret CPA.
 
-However, this does not eliminate non-profiled side-channel attack vectors. Secret-dependent computations must also be protected against single-trace and horizontal attacks.
+However, this does not eliminate other non-profiled side-channel attack vectors, including single-trace and horizontal attacks.
 
 Masking countermeasures are used to protect sensitive polynomial transformations and arithmetic operations during key generation.
 
@@ -218,28 +164,16 @@ ML-KEM encapsulation processes a secret random message (`m`) and derives the sha
 
 Operations involving these values and their sensitive intermediate values must be designed to prevent secret-dependent timing variations.
 
-Although the encapsulation key is public, the confidentiality of the secret message, encryption randomness, and shared secret must be maintained throughout the encapsulation operation.
-
 #### Physical Side-Channel Attack Mitigation
 
-ML-KEM encapsulation does not process a long-term secret key. However, it processes secret values whose recovery may compromise the confidentiality of the shared secret.
-
-The primary sensitive values include:
-
-- Secret random message (`m`).
-- Secret encryption randomness (`r`).
-- Shared secret (`K`).
-- Secret ephemeral polynomial vector (`y`).
-- Secret error values (`e1` and `e2`).
-- Sensitive intermediate values generated during encryption.
+Although ML-KEM encapsulation uses a public encapsulation key and does not process a long-term secret key, it processes sensitive values whose recovery may compromise the confidentiality of the shared secret.
 
 The primary sensitive computations include:
 
 - Derivation of the shared secret and encryption randomness.
 - Generation of ephemeral secret and error polynomials.
 - Polynomial multiplication involving public and secret polynomial values.
-- Polynomial transformations involving sensitive polynomial values.
-- Polynomial addition involving secret messages and sensitive intermediate values.
+- Polynomial transformations and additions involving sensitive values.
 
 Masking countermeasures are used to protect sensitive polynomial computations during encapsulation.
 
@@ -265,21 +199,12 @@ Externally visible timing behavior must not reveal information about sensitive v
 
 #### Physical Side-Channel Attack Mitigation
 
-ML-KEM decapsulation involves computations where publicly observable ciphertext values interact with secret key components.
-
-The primary sensitive values include:
-
-- Secret polynomial vector (`s`).
-- Recovered secret message (`m′`).
-- Reconstructed encryption randomness (`r′`).
-- Candidate shared secret (`K′`).
-- Sensitive intermediate values generated during decryption and re-encryption.
+ML-KEM decapsulation involves computations where publicly observable ciphertext values interact with secret key components, as well as sensitive computations during decryption and re-encryption.
 
 The primary sensitive computations include:
 
 - Polynomial multiplication involving ciphertext values and secret key components.
-- Polynomial transformations involving secret or private values.
-- Polynomial addition and subtraction involving sensitive intermediate values.
+- Polynomial transformations, additions, and subtractions involving sensitive values.
 - Recovery of the secret message.
 - Derivation of the shared secret and encryption randomness.
 
@@ -295,12 +220,10 @@ Due to hardware area and performance constraints, the implementation does not pr
 
 ### Polynomial Arithmetic
 
-Version 3.0 extends the masking coverage of Version 2.0 to protect additional sensitive polynomial computations in ML-DSA and ML-KEM.
-
 The polynomial operations protected with masking include:
 
-- Number Theoretic Transform (NTT).
-- Inverse Number Theoretic Transform (INTT).
+- Number-Theoretic Transform (NTT).
+- Inverse Number-Theoretic Transform (INTT).
 - Point-wise Multiplication (PWM).
 - Point-wise Addition (PWA).
 
@@ -320,7 +243,7 @@ The protection requirements also include sensitive data absorption, state initia
 
 The effectiveness of masking countermeasures depends on the quality, freshness, and independence of the randomness used to generate and process masked shares.
 
-Pseudo-random number generators (PRNGs) used for masking must provide sufficient randomness to meet the requirements of the protected operations.
+Pseudorandom number generators (PRNGs) used for masking must provide sufficient randomness to meet the requirements of the protected operations.
 
 The masking implementation must prevent:
 
@@ -337,28 +260,28 @@ The generation, distribution, and consumption of masking randomness must be cons
 | :--- | :--- | :--- |
 | NTT | Masking | Protect sensitive polynomial transformations. |
 | INTT | Masking | Protect sensitive inverse polynomial transformations. |
-| Point-wise Multiplication (PWM) | Masking | Protect polynomial products involving secret or private values. |
-| Point-wise Addition (PWA) | Masking | Protect polynomial additions involving sensitive values. |
+| PWM | Masking | Protect polynomial products involving secret or private values. |
+| PWA | Masking | Protect polynomial additions involving secret or private values. |
 | Keccak Permutation | Masking | Protect sensitive internal state and permutation computations. |
 
 **Note**: *The protection of individual hardware operations does not guarantee the side-channel security of the complete cryptographic operation. Sensitive data transfers, memory accesses, transitions between protected operations, and the handling of masked shares must also be considered.*
 
 
-# Side-Channel Analysis (SCA) — TVLA Results for ML-KEM & ML-DSA
+# Side-Channel Evaluation of ML-DSA and ML-KEM
 
 This section presents the side-channel evaluation of the ML-DSA and ML-KEM hardware implementations in Adams Bridge Version 3.0 using Test Vector Leakage Assessment (TVLA).
 
 The evaluation focuses on assessing the effectiveness of the masking countermeasures in mitigating first-order side-channel leakage during security-critical computations.
 
-### Experimental Setup
+## Experimental Setup
 
-Measurements are performed on the **SCA-specific CW310 Bergen board**, equipped with a **Kintex-7 XC7K410T FPGA**. This board variant facilitates high-fidelity side-channel measurements and exposes the voltage drop across an onboard shunt resistor through a dedicated SMA connector.
+Measurements are performed on the CW310 Bergen board, which is specifically designed for side-channel analysis and equipped with a Kintex-7 XC7K410T field-programmable gate array (FPGA). This board variant facilitates high-fidelity side-channel measurements and exposes the voltage drop across an onboard shunt resistor through a dedicated SMA connector.
 
-The FPGA operates at **10 MHz**, improving cycle-level visibility and reducing temporal overlap between consecutive operations. Power traces are captured using a **PicoScope 6424E** oscilloscope at **156.25 MS/s**.
+The FPGA operates at 10 MHz to improve cycle-level visibility and facilitate leakage detection. This operating frequency is deliberately selected to enable a sensitive evaluation of the masking countermeasures. Power traces are captured using a PicoScope 6424E oscilloscope at a sampling rate of 156.25 MS/s.
 
 | Parameter | Configuration |
 | --- | --- |
-| Target | SCA-specific CW310 Bergen |
+| Target | CW310 Bergen |
 | FPGA | Xilinx Kintex-7 XC7K410T |
 | Power measurement | Onboard shunt resistor via dedicated SMA connector |
 | Oscilloscope | PicoScope 6424E |
@@ -367,7 +290,7 @@ The FPGA operates at **10 MHz**, improving cycle-level visibility and reducing t
 
 ## TVLA Methodology
 
-Test Vector Leakage Assessment (TVLA) is a widely used statistical methodology for detecting side-channel leakage and evaluating the effectiveness of side-channel countermeasures. First-order fixed-versus-random TVLA uses Welch's t-test to identify statistically significant differences between two populations of power traces acquired with fixed and randomized test inputs.
+TVLA is a widely used statistical methodology for detecting side-channel leakage and evaluating the effectiveness of side-channel countermeasures. First-order fixed-versus-random TVLA uses Welch's t-test to identify statistically significant differences between two populations of power traces acquired with fixed and randomized test inputs.
 
 An absolute t-score exceeding 4.5 indicates potential first-order side-channel leakage, while t-scores remaining within the ±4.5 thresholds indicate that no statistically significant first-order leakage is detected under the evaluated test conditions.
 
@@ -393,7 +316,7 @@ selection.
 | Parameter | Fixed Group | Random Group |
 | --- | --- | --- |
 | Message | Fixed | Random |
-| Encapsulation Key (EK) | Fixed | Fixed |
+| Encapsulation Key | Fixed | Fixed |
 | Entropy | Random | Random |
 
 #### ML-KEM Key Generation and Decapsulation
@@ -404,6 +327,9 @@ selection.
 | Seed z | Fixed | Fixed |
 | Ciphertext | Fixed | Fixed |
 | Entropy | Random | Random |
+
+## TVLA Results
+
 ### Masking-Disabled Evaluation
 
 #### ML-DSA
@@ -470,7 +396,7 @@ The masking-enabled evaluation covers both ML-DSA and ML-KEM to assess the effec
 
 The ML-DSA implementation is evaluated with masking enabled using **one million power traces** for each of the NTT, INTT, PWM, PWA, and Keccak operations. The randomness required for masking is provided by the on-chip PRNG.
 
-For NTT, INTT, and point-wise arithmetic operations, the t-scores remain within the ±4.5 thresholds throughout the evaluated computation regions. Similarly, no statistically significant first-order leakage is detected during the masked Keccak permutation, although threshold crossings are observed during the initial data-loading phase.
+For NTT, INTT, PWM, and PWA, the t-scores remain within the ±4.5 thresholds throughout the evaluated computation regions.
 
 Despite using ten times as many power traces as the masking-disabled baseline, no statistically significant first-order leakage is detected within the evaluated masked computation regions. These results demonstrate the effectiveness of the implemented masking countermeasures under the evaluated test conditions.
 
@@ -480,7 +406,7 @@ Despite using ten times as many power traces as the masking-disabled baseline, n
 | INTT | 1,000,000 | No detected first-order leakage |
 | PWM | 1,000,000 | No detected first-order leakage |
 | PWA | 1,000,000 | No detected first-order leakage |
-| Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during initial data loading |
+| Keccak | 1,000,000 | No detected first-order leakage in the main masked-permutation region; threshold crossings during input data loading, output-share recombination, and near input-block finalization | 
 
 ##### NTT
 
@@ -520,7 +446,7 @@ Despite using ten times as many power traces as the masking-disabled baseline, n
      width="60%"
      alt="ML-DSA Keccak TVLA with masking enabled">
 
-**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation. The observed threshold crossings occur during the initial data-loading phase, where input data is read from memory. The Keccak module operates in SHAKE256 mode during the evaluated ML-DSA computation.
+**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected in the main masked-permutation region. Dominant threshold crossings align with unshared seed input handling and output-share recombination, with smaller residual crossings near the Keccak input-block finalization (padding) stage. The evaluated ML-DSA operation uses SHAKE256.
 
 The initial data-loading activity is distinguished from the masked Keccak permutation when evaluating the effectiveness of the masking countermeasures. 
 
@@ -536,9 +462,9 @@ This evaluation examines the effectiveness of the masking countermeasures across
 
 **Figure 11 — ML-DSA NTT-domain flow with masking enabled.** The red dashed lines indicate the first-order TVLA thresholds of ±4.5.
 
-The t-scores remain within ±4.5 throughout the evaluated NTT, PWM, INTT, and PWA computation regions. During the norm check, which operates on the recombined coefficients of z, the t-scores remain close to the thresholds.
+The t-scores remain within ±4.5 throughout the evaluated NTT, PWM, INTT, and PWA computation regions. During NORMCHK, which operates on the recombined coefficients of `z`, the t-scores remain close to the thresholds.
 
-Significant threshold crossings are observed during signature encoding (SIGENC), where the recombined signature component z is encoded. Since z is a public signature component and differs between the fixed and random groups by construction, data-dependent power differences are expected during its encoding.
+Significant threshold crossings are observed during SIGENC, where the recombined signature component `z` is encoded. For valid, released signatures, `z` is a public value, and data-dependent power differences are expected during its encoding.
 
 | Operation | TVLA Observation |
 | --- | --- |
@@ -570,7 +496,7 @@ No statistically significant first-order leakage is detected within the evaluate
      width="60%"
      alt="ML-KEM NTT TVLA with masking enabled">
 
-**Figure 11 — ML-KEM NTT with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated NTT computation.
+**Figure 12 — ML-KEM NTT with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated NTT computation.
 
 ##### INTT
 
@@ -578,7 +504,7 @@ No statistically significant first-order leakage is detected within the evaluate
      width="60%"
      alt="ML-KEM INTT TVLA with masking enabled">
 
-**Figure 12 — ML-KEM INTT with masking enabled.** No statistically significant first-order leakage is detected throughout the evaluated inverse transform.
+**Figure 13 — ML-KEM INTT with masking enabled.** No statistically significant first-order leakage is detected throughout the evaluated inverse transform.
 
 ##### PWM
 
@@ -586,7 +512,7 @@ No statistically significant first-order leakage is detected within the evaluate
      width="60%"
      alt="ML-KEM PWM TVLA with masking enabled">
 
-**Figure 13 — ML-KEM PWM with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise multiplication.
+**Figure 14 — ML-KEM PWM with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise multiplication.
 
 ##### PWA
 
@@ -594,7 +520,7 @@ No statistically significant first-order leakage is detected within the evaluate
      width="60%"
      alt="ML-KEM PWA TVLA with masking enabled">
 
-**Figure 14 — ML-KEM PWA with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise addition.
+**Figure 15 — ML-KEM PWA with masking enabled.** The t-scores remain within ±4.5 throughout the evaluated point-wise addition.
 
 ##### Keccak
 
@@ -602,7 +528,7 @@ No statistically significant first-order leakage is detected within the evaluate
      width="60%"
      alt="ML-KEM Keccak TVLA with masking enabled">
 
-**Figure 15 — ML-KEM Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation using one million power traces. During ML-KEM encapsulation, the Keccak module operates in SHA3-256 mode followed by SHA3-512 mode, while the sampler operates concurrently.
+**Figure 16 — ML-KEM Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation using one million power traces. During ML-KEM encapsulation, the Keccak module operates in SHA3-256 mode followed by SHA3-512 mode, while the sampler operates concurrently.
 
 Two significant leakage peaks are observed outside the masked permutation. The first peak is associated with reading the unmasked secret message from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`).
 
@@ -632,7 +558,7 @@ The first-order TVLA results demonstrate the effectiveness of the extended maski
 | ML-DSA | INTT | 1,000,000 | No detected first-order leakage |
 | ML-DSA | PWM | 1,000,000 | No detected first-order leakage |
 | ML-DSA | PWA | 1,000,000 | No detected first-order leakage |
-| ML-DSA | Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during initial data loading |
+| ML-DSA | Keccak | 1,000,000 | No detected first-order leakage in the main masked-permutation region; dominant threshold crossings during input data loading and output-share recombination, with smaller residual crossings near the Keccak input-block finalization (padding) stage |
 | ML-KEM | NTT | 1,000,000 | No detected first-order leakage |
 | ML-KEM | INTT | 1,000,000 | No detected first-order leakage |
 | ML-KEM | PWM | 1,000,000 | No detected first-order leakage |
@@ -643,13 +569,13 @@ The first-order TVLA results demonstrate the effectiveness of the extended maski
 
 With masking disabled, the ML-DSA implementation exhibits significant first-order leakage across all evaluated operations using 100,000 power traces. With masking enabled, no statistically significant first-order leakage is detected within the evaluated masked polynomial computations of ML-DSA and ML-KEM using one million power traces.
 
-Similarly, no statistically significant first-order leakage is detected during the evaluated masked Keccak permutations in both ML-DSA and ML-KEM. Threshold crossings are observed during input data loading and, in the ML-KEM encapsulation measurement, during output-share recombination. The ML-DSA NTT-domain flow evaluation further demonstrates the effectiveness of the masking countermeasures across consecutive polynomial computations, including transitions between hardware operations.
+Similarly, no statistically significant first-order leakage is detected in the main masked Keccak permutation regions of both ML-DSA and ML-KEM. Threshold crossings are observed during input data loading and output-share recombination in both algorithms, with smaller residual crossings near input-block finalization in ML-DSA. The ML-DSA NTT-domain flow evaluation further demonstrates the effectiveness of the masking countermeasures across consecutive polynomial computations, including transitions between hardware operations.
 
 These results demonstrate significant improvements in first-order side-channel protection through the extended masking coverage introduced in Adams Bridge Version 3.0.
 
 > **Note:** The presented TVLA results focus on the security-critical operations of ML-DSA and ML-KEM. Our evaluation did not identify statistically significant first-order leakage within the evaluated masked computation regions. Threshold crossings observed outside these regions include unmasked input data loading, output-share recombination, and public-output-dependent computations. These observations must be interpreted in the context of the processed data, the corresponding hardware operations, and the defined threat model. Based on the presented evaluation, no exploitable leakage of secret keys or other sensitive values has been established within the evaluated masked computation regions.
 
-### Interpretation and Limitations
+## Interpretation and Limitations
 
 - **First-order side-channel protection:** The TVLA results demonstrate the effectiveness of the implemented masking countermeasures in mitigating first-order side-channel leakage under the evaluated test conditions.
 
@@ -657,15 +583,15 @@ These results demonstrate significant improvements in first-order side-channel p
 
 - **Input data loading:** Threshold crossings observed during unmasked memory reads and input data transfers in the ML-DSA and ML-KEM Keccak measurements are distinguished from the masked Keccak permutations, during which no statistically significant first-order leakage is detected.
 
-- **Public-output-dependent leakage:** Signature encoding (SIGENC) processes the public signature component `z`. Data-dependent leakage associated with encoding public values does not, by itself, establish secret-key leakage.
+- **Public-output-dependent leakage:** The signature component `z` is public when included in a valid, released signature. Data-dependent leakage associated with encoding public values does not, by itself, establish secret-key leakage.
 
-- **Share recombination:** Operations involving recombined values, including norm checking and signature encoding, must be interpreted in the context of the processed values and their sensitivity. In the ML-KEM Keccak evaluation, significant threshold crossings are associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`). These observations highlight the importance of protecting sensitive values at the input and output boundaries of masked computations.
+- **Share recombination:** Operations involving recombined values must be interpreted in the context of the processed values and their sensitivity. Threshold crossings associated with output-share recombination are observed in both ML-DSA and ML-KEM Keccak evaluations. In ML-KEM encapsulation, this recombination involves the shared secret (`K`) and encryption randomness (`r`). These observations highlight the importance of protecting sensitive values at the input and output boundaries of masked computations.
 
 - **Experimental conditions:** The presented results correspond to the evaluated FPGA implementation, measurement setup, fixed-versus-random input configurations, and trace counts.
 
 - **Security guarantees:** Although the TVLA results provide experimental evidence of the effectiveness of the implemented masking countermeasures, they do not constitute a formal security proof under the robust probing model or guarantee resistance against all possible side-channel attacks.
 
-### Changes in Version 3.0
+## Changes in Version 3.0
 
 Compared to Version 2.0, Version 3.0 introduces the following improvements:
 
@@ -673,13 +599,13 @@ Compared to Version 2.0, Version 3.0 introduces the following improvements:
 
 2. Masking countermeasures for the Keccak permutation.
 
-3. Updated side-channel measurement setup using the SCA-specific CW310 Bergen board and PicoScope 6424E oscilloscope.
+3. Updated side-channel measurement setup using the CW310 Bergen board and PicoScope 6424E oscilloscope.
 
 4. First-order TVLA baseline results for ML-DSA with masking disabled using 100,000 power traces.
 
 5. First-order TVLA results for ML-DSA and ML-KEM with masking enabled using one million power traces, including NTT, INTT, PWM, PWA, and Keccak.
 
-6. ML-DSA NTT-domain flow evaluation covering consecutive polynomial computations, norm checking, and signature encoding.
+6. ML-DSA NTT-domain flow evaluation covering consecutive polynomial computations, NORMCHK, and SIGENC.
 
 7. Updated side-channel threat model covering ML-DSA key generation and signature generation, and ML-KEM key generation, encapsulation, and decapsulation.
 
