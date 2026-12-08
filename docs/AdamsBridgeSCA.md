@@ -520,7 +520,7 @@ Despite using ten times as many power traces as the masking-disabled baseline, n
      width="60%"
      alt="ML-DSA Keccak TVLA with masking enabled">
 
-**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation. The observed threshold crossings occur during the initial data-loading phase, where input data is read from memory.
+**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation. The observed threshold crossings occur during the initial data-loading phase, where input data is read from memory. The Keccak module operates in SHAKE256 mode during the evaluated ML-DSA computation.
 
 The initial data-loading activity is distinguished from the masked Keccak permutation when evaluating the effectiveness of the masking countermeasures. 
 
@@ -602,7 +602,7 @@ No statistically significant first-order leakage is detected within the evaluate
      width="60%"
      alt="ML-KEM Keccak TVLA with masking enabled">
 
-**Figure 15 — ML-KEM Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation using one million power traces.
+**Figure 15 — ML-KEM Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation using one million power traces. During ML-KEM encapsulation, the Keccak module operates in SHA3-256 mode followed by SHA3-512 mode, while the sampler operates concurrently.
 
 Two significant leakage peaks are observed outside the masked permutation. The first peak is associated with reading the unmasked secret message from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`).
 
