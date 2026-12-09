@@ -482,7 +482,7 @@ Despite using ten times as many power traces as the masking-disabled baseline, n
      width="60%"
      alt="ML-DSA Keccak TVLA with masking enabled">
 
-**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected in the main masked-permutation region. Dominant threshold crossings align with unshared seed input handling and output-share recombination, with smaller residual crossings near the Keccak input-block finalization (padding) stage. The evaluated ML-DSA operation uses SHAKE256.
+**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected throughout the main masked-permutation region, except for smaller residual threshold crossings near block finalization and the initial permutation cycles. Dominant threshold crossings are associated with unshared seed input handling and output-share recombination.
 
 The initial data-loading activity is distinguished from the masked Keccak permutation when evaluating the effectiveness of the masking countermeasures. 
 
@@ -498,9 +498,9 @@ This evaluation examines the effectiveness of the masking countermeasures across
 
 **Figure 11 — ML-DSA NTT-domain flow with masking enabled.** The red dashed lines indicate the first-order TVLA thresholds of ±4.5.
 
-The t-scores remain within ±4.5 throughout the evaluated NTT, PWM, INTT, and PWA computation regions. During NORMCHK, which operates on the recombined coefficients of `z`, the t-scores remain close to the thresholds.
+The t-scores remain within ±4.5 throughout the evaluated NTT, PWM, INTT, and PWA computation regions. During NORMCHK, which operates on the recombined coefficients of `z`, the t-scores remain within the ±4.5 thresholds, indicating no statistically significant first-order leakage under the evaluated test conditions.
 
-Significant threshold crossings are observed during SIGENC, where the recombined signature component `z` is encoded. For valid, released signatures, `z` is a public value, and data-dependent power differences are expected during its encoding.
+Significant threshold crossings are observed during SIGENC, where the recombined signature component `z` is encoded. Since `z` is publicly available as part of a valid, released signature, data-dependent leakage during its encoding is expected and does not, by itself, indicate secret-key leakage.
 
 | Operation | TVLA Observation |
 | --- | --- |
@@ -508,8 +508,8 @@ Significant threshold crossings are observed during SIGENC, where the recombined
 | PWM | No detected first-order leakage |
 | INTT | No detected first-order leakage |
 | PWA | No detected first-order leakage |
-| NORMCHK | T-scores close to the thresholds |
-| SIGENC | Threshold crossings associated with public signature encoding |
+| NORMCHK | No statistically significant first-order leakage detected |
+| SIGENC | Threshold crossings associated with encoding the **public signature component `z`** of a valid signature |
 
 These results demonstrate the effectiveness of the masking countermeasures across consecutive security-critical polynomial computations.
 
