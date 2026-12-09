@@ -13,7 +13,7 @@ See NIST FIPS 204 (Module-Lattice-Based Digital Signature Algorithm, ML-DSA) and
 
 ## Introduction
 
-This document outlines the side-channel threat model and countermeasures for the hardware implementations of the post-quantum cryptography (PQC) algorithms ML-DSA and ML-KEM in Adams Bridge. In this threat model, non-profiled side-channel attacks are considered in scope, while profiled attacks are out of scope. The model identifies sensitive assets requiring protection and distinguishes timing side-channel attacks from other physical side-channel attacks, such as power, electromagnetic (EM), and acoustic attacks. For ML-DSA, the model covers the protection of secret seeds, secret keys, and sensitive intermediate values during key generation and signature generation, excluding signature verification, which is assumed to operate on public inputs. For ML-KEM, the model covers the protection of secret seeds, secret keys, secret messages, shared secrets, and sensitive intermediate values during key generation, encapsulation, and decapsulation.
+This document outlines the side-channel threat model and countermeasures for the hardware implementations of the post-quantum cryptography (PQC) algorithms ML-DSA and ML-KEM in Adams Bridge. The model identifies sensitive assets requiring protection and distinguishes timing side-channel attacks from other physical side-channel attacks, such as power, electromagnetic (EM), and acoustic attacks. The document also presents experimental results evaluating the effectiveness of the implemented side-channel countermeasures.
 
 ## Attack Vectors
 
@@ -26,8 +26,6 @@ During the profiling phase, the adversary has physical access to an identical or
 During the attack phase, the adversary captures one or more side-channel traces from the target device. The captured traces are analyzed using the pre-constructed leakage profiles to infer unknown secret values.
 
 **Targets**: Extraction of secret keys, secret seeds, or other sensitive values by comparing the observed behavior with pre-constructed leakage profiles.
-
-**Scope**: Profiled attacks are out of scope for this threat model.
 
 ### Non-Profiled Attacks
 
@@ -53,13 +51,26 @@ Private values include secret seeds, secret messages, shared secrets, secret ran
 
 ## Threat Coverage
 
+**In Scope:**
+
+- Non-profiled side-channel attacks, including multi-trace, single-trace, and horizontal side-channel attacks.
+- Timing and physical side-channel attacks targeting secret or private values.
+- ML-DSA key generation and signature generation.
+- ML-KEM key generation, encapsulation, and decapsulation, subject to the defined decapsulation-key usage model.
+
+**Out of Scope:**
+
+- Profiled side-channel attacks.
+- ML-DSA signature verification, under the assumption that the public key, signature, and message are public.
+- Multi-query chosen-ciphertext side-channel attacks requiring repeated decapsulation under the same decapsulation key, as described in the ML-KEM decapsulation usage model.
+
 ### Physical Side-Channel Attacks
 
 **Types Covered**: Non-profiled power analysis, EM analysis, and acoustic analysis.
 
 **Scope**: All operations involving secret or private values during ML-DSA key generation and signature generation, and ML-KEM key generation, encapsulation, and decapsulation.
 
-**Countermeasures**: Masking techniques to mitigate data-dependent physical side-channel leakage during sensitive cryptographic operations.
+**Countermeasures**: Masking and shuffling techniques to mitigate data-dependent physical side-channel leakage during sensitive cryptographic operations.
 
 ### Timing Side-Channel Attacks
 
@@ -140,7 +151,7 @@ Signature verification is excluded from this threat model under the assumption t
 
 #### Timing Side-Channel Attack Mitigation
 
-ML-KEM key generation processes a secret input seed to generate the encapsulation and decapsulation key pair.
+ML-KEM key generation processes secret input seeds to generate the encapsulation and decapsulation key pair.
 
 Operations involving secret seeds, secret and error polynomial vectors, and sensitive intermediate values must be designed to prevent secret-dependent timing variations.
 
@@ -214,20 +225,26 @@ The decapsulation-key usage model limits attack scenarios involving repeated obs
 
 ## Hardware-Level Side-Channel Countermeasures
 
-Version 3.0 introduces significant improvements in side-channel protection compared to Version 2.0 by extending the masking coverage of security-critical operations in both ML-DSA and ML-KEM.
+Version 3.0 builds upon the side-channel countermeasures introduced in previous versions by extending the masking coverage of security-critical operations in both ML-DSA and ML-KEM. The enhanced architecture incorporates architectural-level masking for polynomial computations and masking of the Keccak permutation while maintaining hardware efficiency.
 
 Due to hardware area and performance constraints, the implementation does not provide end-to-end masking across the entire cryptographic datapath. Instead, the design focuses on applying masking countermeasures to security-critical computations to mitigate exploitable side-channel leakage while maintaining practical hardware area and performance requirements.
 
 ### Polynomial Arithmetic
 
-The polynomial operations protected with masking include:
+Version 3.0 employs architectural-level masking for polynomial computations by exploiting the linearity of polynomial transformations and arithmetic operations.
+
+The following operations are protected using architectural-level masking:
 
 - Number-Theoretic Transform (NTT).
 - Inverse Number-Theoretic Transform (INTT).
 - Point-wise Multiplication (PWM).
 - Point-wise Addition (PWA).
 
-Sensitive polynomial values are represented using masked shares during protected computations. The masking countermeasures are designed to mitigate first-order side-channel leakage.
+Sensitive input polynomials are randomly split into two arithmetic shares before being stored in memory. Each share is processed independently through the existing arithmetic datapath. The parallel NTT units enable independent processing of the shares without introducing additional masking logic inside the arithmetic units.
+
+The linearity of NTT and INTT, as well as PWM involving a public operand and PWA, allows the shares to remain separated throughout consecutive polynomial computations. Shares are recombined only when required by subsequent operations.
+
+This architectural approach enables the reuse of the existing high-performance arithmetic datapath while minimizing the area and performance overhead associated with masking.
 
 ### Keccak
 
@@ -239,11 +256,17 @@ Masking countermeasures are used to protect sensitive computations within the Ke
 
 The protection requirements also include sensitive data absorption, state initialization, and output processing. Masking the Keccak permutation alone does not guarantee the protection of sensitive values outside the masked computation.
 
+### Shuffling Countermeasures
+
+Version 3.0 retains shuffling as a complementary side-channel countermeasure alongside architectural-level masking.
+
+Shuffling randomizes the processing order of polynomial coefficients, reducing the temporal alignment of data-dependent leakage across repeated executions and increasing the difficulty of correlating side-channel measurements with specific intermediate values.
+
 ### Randomness Requirements
 
-The effectiveness of masking countermeasures depends on the quality, freshness, and independence of the randomness used to generate and process masked shares.
+The effectiveness of masking and shuffling countermeasures depends on the quality of the randomness used during their execution. Masking requires fresh and independent randomness to generate and process masked shares, while shuffling requires randomness to randomize the execution order.
 
-Pseudorandom number generators (PRNGs) used for masking must provide sufficient randomness to meet the requirements of the protected operations.
+Pseudorandom number generators (PRNGs) must provide sufficient randomness to meet the requirements of these countermeasures.
 
 The masking implementation must prevent:
 
@@ -266,6 +289,17 @@ The generation, distribution, and consumption of masking randomness must be cons
 
 **Note**: *The protection of individual hardware operations does not guarantee the side-channel security of the complete cryptographic operation. Sensitive data transfers, memory accesses, transitions between protected operations, and the handling of masked shares must also be considered.*
 
+### Security Enhancements in Version 3.0
+
+Version 3.0 further strengthens side-channel protection by extending masking coverage across sensitive polynomial computations and refining the masking architecture.
+
+| Operation | Security Enhancement |
+| :--- | :--- |
+| INTT | Extended masking coverage across all transform stages |
+| Boolean-to-arithmetic (B2A) conversion | Elimination of the conversion through architectural-level masking |
+| ML-DSA PWA (`y + cs1`) | Masked computation |
+| ML-KEM decapsulation PWM | Masked computation involving secret polynomial values |
+| Keccak permutation | Masked internal state and permutation computations |
 
 # Side-Channel Evaluation of ML-DSA and ML-KEM
 
@@ -295,6 +329,8 @@ TVLA is a widely used statistical methodology for detecting side-channel leakage
 An absolute t-score exceeding 4.5 indicates potential first-order side-channel leakage, while t-scores remaining within the ±4.5 thresholds indicate that no statistically significant first-order leakage is detected under the evaluated test conditions.
 
 In this work, we employ first-order fixed-versus-random TVLA to evaluate the side-channel leakage of ML-DSA and ML-KEM and assess the effectiveness of the extended masking countermeasures introduced in Adams Bridge Version 3.0.
+
+The masking-disabled and masking-enabled configurations differ in the activation of the masking countermeasures. Shuffling remains enabled in both configurations.
 
 ### TVLA Test Configurations
 
@@ -589,13 +625,19 @@ These results demonstrate significant improvements in first-order side-channel p
 
 - **Experimental conditions:** The presented results correspond to the evaluated FPGA implementation, measurement setup, fixed-versus-random input configurations, and trace counts.
 
-- **Security guarantees:** Although the TVLA results provide experimental evidence of the effectiveness of the implemented masking countermeasures, they do not constitute a formal security proof under the robust probing model or guarantee resistance against all possible side-channel attacks.
+- **Security guarantees:** The TVLA results provide experimental evidence of the effectiveness of the implemented masking countermeasures under the evaluated conditions. Formal security guarantees are discussed in the Formal Validation section.
+
+## Formal Validation
+
+Masking countermeasures can be formally verified using appropriate simulation and probing models. Boolean domain-oriented masking (DOM) AND gates or arithmetic DOM multiplier gadgets are constructed as building blocks for implementing masking countermeasures.
+
+DOM serves as a lower bound for Ishai–Sahai–Wagner (ISW)-based multiplication gadgets, although it does not provide composability guarantees. Consequently, our implementation is not formally proven to be secure under the robust probing model.
 
 ## Changes in Version 3.0
 
-Compared to Version 2.0, Version 3.0 introduces the following improvements:
+Version 3.0 builds upon Version 2.0 with the following improvements:
 
-1. Extended masking coverage for security-critical polynomial computations in both ML-DSA and ML-KEM, including NTT, INTT, PWM, and PWA.
+1. Introduction of architectural-level masking for polynomial computations, extending masking coverage across NTT, INTT, PWM, and PWA in both ML-DSA and ML-KEM.
 
 2. Masking countermeasures for the Keccak permutation.
 
@@ -610,3 +652,4 @@ Compared to Version 2.0, Version 3.0 introduces the following improvements:
 7. Updated side-channel threat model covering ML-DSA key generation and signature generation, and ML-KEM key generation, encapsulation, and decapsulation.
 
 8. Updated randomness requirements for the implemented masking countermeasures.
+
