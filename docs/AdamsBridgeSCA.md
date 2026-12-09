@@ -47,7 +47,7 @@ All secret keys and their sensitive components must be protected against non-pro
 
 ### Private Values
 
-Private values include secret seeds, secret messages, shared secrets, secret randomness, and sensitive intermediate values processed during cryptographic operations. These values must be protected against non-profiled side-channel attacks because their recovery may directly expose sensitive information or reveal information about secret keys.
+Private values include intermediate variables that can provide information about the secret keys if recovered. Although private values are not always secret, their recovery can reveal significant information about the secret keys.
 
 ## Threat Coverage
 
