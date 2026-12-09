@@ -2,7 +2,7 @@
 
 <p style="text-align: center;">Adams Bridge Release Checklist</p>
 
-<p style="text-align: center;">Version 2.0</p>
+<p style="text-align: center;">Version 3.0</p>
 
 <div style="page-break-after: always"></div>
 

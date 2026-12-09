@@ -15,12 +15,27 @@ limitations under the License.*_<BR>
 
 # **Adam's Bridge Hands-On Guide** #
 ## **Post-Quantum Cryptography IP Core**
-_*Last Update: 2026/11/09*_
+_*Last Update: 2026/12/09*_
 
 ## **Release Consumption and Integration** ##
 Prior official releases are available at: https://github.com/chipsalliance/adams-bridge/releases<br>
 Releases are published as a tag, and also contain downloadable assets (which should not be used).
 Instead of downloading the assets attached to the published release, integrators should consume AdamsBridge releases by pulling code from the repository at the associated tag, due to https://github.com/chipsalliance/caliptra-rtl/issues/471.
+
+### Adams Bridge 3.0
+
+Adams Bridge 3.0 supports ML-DSA-87 (FIPS 204) and ML-KEM-1024 (FIPS 203).
+`MLDSA_CORE_VERSION` and `MLKEM_CORE_VERSION` report `3.0.0`.
+See the [Rev 3p0 release notes](Release_Notes.md#rev-3p0) for the masking
+architecture, integration-interface changes, firmware requirements, and fixes.
+
+- [Hardware Specification](docs/AdamsBridgeHardwareSpecification.md) and
+  [Integration Specification](docs/AdamsBridgeIntegrationSpecification.md)
+- [ML-DSA specification](docs/AdamsBridge_MLDSA.md) and
+  [ML-KEM specification](docs/AdamsBridge_MLKEM.md)
+- [Side-channel threat model and evaluation](docs/AdamsBridgeSCA.md)
+- [Formal verification report](formal/ABR_v3.0_Verification_Report.md) and
+  [release checklist](docs/AdamsBridgeReleaseChecklist.md)
 
 ## **Tools Used** ##
 
