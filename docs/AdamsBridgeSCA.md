@@ -63,6 +63,7 @@ Private values include intermediate variables that can provide information about
 - Profiled side-channel attacks.
 - ML-DSA signature verification, under the assumption that the public key, signature, and message are public.
 - Multi-query chosen-ciphertext side-channel attacks requiring repeated decapsulation under the same decapsulation key, as described in the ML-KEM decapsulation usage model.
+- Data-dependent side-channel leakage associated solely with public values that does not reveal secret or sensitive private information.
 
 ### Physical Side-Channel Attacks
 
@@ -442,7 +443,7 @@ Despite using ten times as many power traces as the masking-disabled baseline, n
 | INTT | 1,000,000 | No detected first-order leakage |
 | PWM | 1,000,000 | No detected first-order leakage |
 | PWA | 1,000,000 | No detected first-order leakage |
-| Keccak | 1,000,000 | No detected first-order leakage in the main masked-permutation region; threshold crossings during input data loading, output-share recombination, and near input-block finalization | 
+| Keccak | 1,000,000 | No detected first-order leakage in the main masked-permutation region; dominant threshold crossings during seed input loading and output-share recombination, with smaller residual crossings near block finalization and the initial permutation cycles | 
 
 ##### NTT
 
@@ -563,12 +564,16 @@ No statistically significant first-order leakage is detected within the evaluate
 <img src="./images/mlkem_protected_keccak_tvla_1m.png"
      width="60%"
      alt="ML-KEM Keccak TVLA with masking enabled">
-
+     
 **Figure 16 — ML-KEM Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation using one million power traces. During ML-KEM encapsulation, the Keccak module operates in SHA3-256 mode followed by SHA3-512 mode, while the sampler operates concurrently.
 
-Two significant leakage peaks are observed outside the masked permutation. The first peak is associated with reading the unmasked secret message from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`).
+The unmasked SHA3-256 operation processes the public encapsulation key, which is held constant across both fixed and random groups in the TVLA setup. No statistically significant first-order leakage is observed during this operation. Data-dependent leakage associated solely with the public encapsulation key is outside the scope of the defined threat model.
 
-The t-scores remain within ±4.5 throughout the masked Keccak permutation, demonstrating the effectiveness of the masking countermeasures within the evaluated permutation region.
+Two significant leakage peaks are observed outside the masked SHA3-512 permutation. The first peak is associated with reading the unmasked secret message (`m`) from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`). These sensitive values are derived from fresh randomness for each encapsulation, limiting the applicability of conventional multi-trace non-profiled attacks that rely on repeated observations of the same sensitive value.
+
+The t-scores remain within ±4.5 throughout the masked SHA3-512 permutation, demonstrating the effectiveness of the masking countermeasures within the evaluated permutation region.
+
+The sample axis represents local CSV sample indices without additional resampling during plotting.
 
 ## Results Summary
 
@@ -599,7 +604,7 @@ The first-order TVLA results demonstrate the effectiveness of the extended maski
 | ML-KEM | INTT | 1,000,000 | No detected first-order leakage |
 | ML-KEM | PWM | 1,000,000 | No detected first-order leakage |
 | ML-KEM | PWA | 1,000,000 | No detected first-order leakage |
-| ML-KEM | Keccak | 1,000,000 | No detected first-order leakage during the masked permutation; threshold crossings during input data loading and output-share recombination |
+| ML-KEM | Keccak | 1,000,000 | No detected first-order leakage throughout the masked SHA3-512 permutation; threshold crossings during threshold crossings during input data loading and output-share recombination |
 
 ---
 
