@@ -19,17 +19,28 @@ _*Last Update: 2026/12/09*_
 ### Rev 3p0 ###
 
 #### Rev 3p0 release date: 2026/12/09 ####
-- AdamsBridge Hardware Specification: see docs/ folder
-- AdamsBridge SCA Specification: see docs/ folder
-- AdamsBridge testplan: see docs/ folder
-- ML-DSA-87 - Based on FIPS204
-- ML-KEM-1024 - Based on FIPS203
-- Architectural-level masking and masked Keccak with updated randomness generation
-- Updated firmware and integration interfaces
-- Verification
-    - UVM for ML-DSA-87 and ML-KEM-1024, including ACVP KATs
-    - VCS and Questa simulation support
-    - [ABR 3.0 Verification Report](formal/ABR_v3.0_Verification_Report.md)
+MLDSA_CORE_VERSION and MLKEM_CORE_VERSION report "3.0.0".
+
+- Algorithms
+    - ML-DSA-87 based on FIPS204
+    - ML-KEM-1024 based on FIPS203
+- Architecture and correctness
+    - Architectural-level arithmetic masking across NTT, INTT, PWM, and PWA
+    - Masked Keccak and complementary polynomial coefficient shuffling
+    - Trivium-based randomness for masked Keccak
+    - Keccak, sampler zeroization, and mask-distribution fixes
+- Integration and firmware
+    - Configurable masking, SRAM latency, and technology primitive selection
+    - Updated key vault and PCR signing interfaces
+    - ZEROIZE between operations and explicit ML-DSA verification-result status
+- Documentation and verification
+    - Hardware, integration, SCA specifications, and test plan: see docs/ folder
+    - First-order TVLA results for ML-DSA and ML-KEM; see the
+      [SCA documentation](docs/AdamsBridgeSCA.md)
+    - UVM for ML-DSA-87 and ML-KEM-1024, including ACVP KATs, with VCS and
+      Questa simulation support
+    - Formal functional verification: see the
+      [ABR 3.0 Verification Report](formal/ABR_v3.0_Verification_Report.md)
 
 ## Previous Releases ##
 
