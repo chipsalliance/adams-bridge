@@ -19,62 +19,17 @@ _*Last Update: 2026/12/09*_
 ### Rev 3p0 ###
 
 #### Rev 3p0 release date: 2026/12/09 ####
-Release of Adams Bridge 3.0 RTL for ML-DSA-87 (FIPS 204) and ML-KEM-1024
-(FIPS 203). MLDSA_CORE_VERSION and MLKEM_CORE_VERSION report "3.0.0".
-This release incorporates the Rev 3p0 release candidates and the subsequent
-updates summarized below.
-
-- Masking architecture and randomness
-    - Architectural-level arithmetic masking keeps polynomial coefficients in
-      two shares across NTT, INTT, PWM, and PWA, with recombination in downstream
-      consumers
-    - Two-share, DOM-based masked Keccak and complementary polynomial shuffling
-    - Trivium supplies the masked Keccak DOM, auxiliary, and message-mask
-      randomness; NTT masking and shuffling retain their LFSR streams
-      (chipsalliance/adams-bridge#330)
-    - The ML-KEM splitter maps the full 24-bit random lane into the coefficient
-      range using a registered multiply-high mapping, preserving share latency
-      (chipsalliance/adams-bridge#330)
-- Integration and firmware compatibility
-    - `MASKING_EN` and `SHA3_MASKING_EN` default to 1; `SRAM_LATENCY` defaults
-      to 1. Arithmetic masking requires four additional `_masked` SRAM instances
-    - Firmware must issue ZEROIZE after each completed operation before starting
-      another command
-    - `MLDSA_STATUS.VERIFY_PASS` explicitly reports the signature-verification
-      result
-    - `PCR_SIGN` must accompany `KEYGEN+SIGN` in the same register write, with
-      `EXTERNAL_MU` and `STREAM_MSG` cleared
-    - ML-KEM ENCAPS messages are supplied through `MLKEM_MSG`, not a message
-      key vault read client; seed reads and shared-key writes remain supported
-    - Technology primitive selection uses `ABR_PRIM_MODULE_PREFIX` and
-      `ABR_PRIM_ROOT`; see the
-      [Integration Specification](docs/AdamsBridgeIntegrationSpecification.md)
-- Additional fixes since Rev 3p0-rc2
-    - Preserve zeroize in the SampleInBall memory-clear path
-      (chipsalliance/adams-bridge#332)
-    - Keep the Keccak round-constant lookup in range for inactive unmasked lanes
-      during masked execution (chipsalliance/adams-bridge#328)
-    - Correct SHA3 padding liveness assertions when zeroize coincides with their
-      trigger (chipsalliance/adams-bridge#327)
-- Documentation and verification collateral
-    - The [SCA documentation](docs/AdamsBridgeSCA.md) describes the threat model,
-      first-order TVLA measurements, and the evaluated conditions and limitations
-    - The [ABR 3.0 Verification Report](formal/ABR_v3.0_Verification_Report.md)
-      describes the formal functional-verification coverage; these checks do not
-      establish probing-security guarantees
-    - UVM testbenches for ML-DSA-87 and ML-KEM-1024, ACVP known-answer tests, and
-      VCS and Questa simulation support
-    - Focused PRNG tests include a bit-serial Trivium reference, published
-      known-answer vectors, seed-handshake checks, and corruption controls
-- Usage requirements and evaluation scope
-    - ML-KEM decapsulation keys must follow the
-      [documented usage restrictions](docs/AdamsBridge_MLKEM.md#usage-model-restriction-decapsulation-key-reuse).
-      Hardware does not track key reuse or expose a decapsulation-failure
-      indication
-    - TVLA results apply to the measured configurations and computation regions;
-      they are not an end-to-end side-channel security proof
-    - Release criteria are defined in the
-      [release checklist](docs/AdamsBridgeReleaseChecklist.md)
+- AdamsBridge Hardware Specification: see docs/ folder
+- AdamsBridge SCA Specification: see docs/ folder
+- AdamsBridge testplan: see docs/ folder
+- ML-DSA-87 - Based on FIPS204
+- ML-KEM-1024 - Based on FIPS203
+- Architectural-level masking and masked Keccak with updated randomness generation
+- Updated firmware and integration interfaces
+- Verification
+    - UVM for ML-DSA-87 and ML-KEM-1024, including ACVP KATs
+    - VCS and Questa simulation support
+    - [ABR 3.0 Verification Report](formal/ABR_v3.0_Verification_Report.md)
 
 ## Previous Releases ##
 
