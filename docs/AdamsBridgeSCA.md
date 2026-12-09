@@ -483,7 +483,7 @@ Despite using ten times as many power traces as the masking-disabled baseline, n
      width="60%"
      alt="ML-DSA Keccak TVLA with masking enabled">
 
-**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected throughout the main masked-permutation region, except for smaller residual threshold crossings near block finalization and the initial permutation cycles. Dominant threshold crossings are associated with unshared seed input handling and output-share recombination.
+**Figure 10 — ML-DSA Keccak with masking enabled.** No statistically significant first-order leakage is detected throughout the main masked-permutation region, except for smaller residual threshold crossings near block finalization and the initial permutation cycles. Dominant threshold crossings are associated with unshared seed input handling and output-share recombination. The evaluated ML-DSA operation uses Keccak in SHAKE256 mode.
 
 The initial data-loading activity is distinguished from the masked Keccak permutation when evaluating the effectiveness of the masking countermeasures. 
 
@@ -567,9 +567,9 @@ No statistically significant first-order leakage is detected within the evaluate
      
 **Figure 16 — ML-KEM Keccak with masking enabled.** No statistically significant first-order leakage is detected during the masked Keccak permutation using one million power traces. During ML-KEM encapsulation, the Keccak module operates in SHA3-256 mode followed by SHA3-512 mode, while the sampler operates concurrently.
 
-The unmasked SHA3-256 operation processes the public encapsulation key, which is held constant across both fixed and random groups in the TVLA setup. No statistically significant first-order leakage is observed during this operation. Data-dependent leakage associated solely with the public encapsulation key is outside the scope of the defined threat model.
+The SHA3-256 operation processes the public encapsulation key, which is held constant across both fixed and random groups in the TVLA setup. No statistically significant first-order leakage is observed during this operation. Data-dependent leakage associated solely with the public encapsulation key is outside the scope of the defined threat model.
 
-Two significant leakage peaks are observed outside the masked SHA3-512 permutation. The first peak is associated with reading the unmasked message (`m`) from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`). These sensitive values are derived from fresh randomness for each encapsulation, limiting the applicability of conventional multi-trace non-profiled attacks that rely on repeated observations of the same sensitive value.
+Two significant leakage peaks are observed outside the masked SHA3-512 permutation. The first peak is associated with reading the  message (`m`) from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`). These sensitive values are derived from fresh randomness for each encapsulation, limiting the applicability of conventional multi-trace non-profiled attacks that rely on repeated observations of the same sensitive value.
 
 Following message input loading, the input-block finalization (padding) stage precedes the masked SHA3-512 permutation, as indicated by the annotated operation boundaries in Figure 16. The t-scores remain within ±4.5 throughout the masked SHA3-512 permutation, demonstrating the effectiveness of the masking countermeasures within the evaluated permutation region.
 
