@@ -569,11 +569,9 @@ No statistically significant first-order leakage is detected within the evaluate
 
 The unmasked SHA3-256 operation processes the public encapsulation key, which is held constant across both fixed and random groups in the TVLA setup. No statistically significant first-order leakage is observed during this operation. Data-dependent leakage associated solely with the public encapsulation key is outside the scope of the defined threat model.
 
-Two significant leakage peaks are observed outside the masked SHA3-512 permutation. The first peak is associated with reading the unmasked secret message (`m`) from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`). These sensitive values are derived from fresh randomness for each encapsulation, limiting the applicability of conventional multi-trace non-profiled attacks that rely on repeated observations of the same sensitive value.
+Two significant leakage peaks are observed outside the masked SHA3-512 permutation. The first peak is associated with reading the unmasked message (`m`) from memory, while the second peak is associated with output-share recombination involving the shared secret (`K`) and encryption randomness (`r`). These sensitive values are derived from fresh randomness for each encapsulation, limiting the applicability of conventional multi-trace non-profiled attacks that rely on repeated observations of the same sensitive value.
 
-The t-scores remain within ±4.5 throughout the masked SHA3-512 permutation, demonstrating the effectiveness of the masking countermeasures within the evaluated permutation region.
-
-The sample axis represents local CSV sample indices without additional resampling during plotting.
+Following message input loading, the input-block finalization (padding) stage precedes the masked SHA3-512 permutation, as indicated by the annotated operation boundaries in Figure 16. The t-scores remain within ±4.5 throughout the masked SHA3-512 permutation, demonstrating the effectiveness of the masking countermeasures within the evaluated permutation region.
 
 ## Results Summary
 
