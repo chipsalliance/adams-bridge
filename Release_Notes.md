@@ -14,7 +14,35 @@ See the License for the specific language governing permissions and<BR>
 limitations under the License.*_<BR>
 
 # **Release Notes** #
-_*Last Update: 2026/11/20*_
+_*Last Update: 2026/12/09*_
+
+### Rev 3p0 ###
+
+#### Rev 3p0 release date: 2026/12/09 ####
+MLDSA_CORE_VERSION and MLKEM_CORE_VERSION report "3.0.0".
+
+- Algorithms
+    - ML-DSA-87 based on FIPS204
+    - ML-KEM-1024 based on FIPS203
+- Architecture and correctness
+    - Architectural-level arithmetic masking across NTT, INTT, PWM, and PWA
+    - Masked Keccak and complementary polynomial coefficient shuffling
+    - Trivium-based randomness for masked Keccak
+    - Keccak, sampler zeroization, and mask-distribution fixes
+- Integration and firmware
+    - Configurable masking, SRAM latency, and technology primitive selection
+    - Updated key vault and PCR signing interfaces
+    - ZEROIZE between operations and explicit ML-DSA verification-result status
+- Documentation and verification
+    - Hardware, integration, SCA specifications, and test plan: see docs/ folder
+    - First-order TVLA results for ML-DSA and ML-KEM; see the
+      [SCA documentation](docs/AdamsBridgeSCA.md)
+    - UVM for ML-DSA-87 and ML-KEM-1024, including ACVP KATs, with VCS and
+      Questa simulation support
+    - Formal functional verification: see the
+      [ABR 3.0 Verification Report](formal/ABR_v3.0_Verification_Report.md)
+
+## Previous Releases ##
 
 ### Rev 3p0-rc2 ###
 
@@ -69,8 +97,6 @@ Rev 3p0; final Rev 3p0 sign-off is pending per the
     - Questa supported for the UVM testbench alongside VCS (#314)
     - Formal verification suite updated for Rev 3p0; see the
       [ABR 3.0 Verification Report](formal/ABR_v3.0_Verification_Report.md) (#319)
-
-## Previous Releases ##
 
 ### Rev 2p0 ###
 
