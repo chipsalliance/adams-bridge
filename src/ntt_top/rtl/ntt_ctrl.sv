@@ -689,7 +689,7 @@ end
 always_comb begin
     last_rd_addr   = (mem_rd_addr == mem_rd_base_addr + MEM_LAST_ADDR);
     last_wr_addr   = (mem_wr_addr == mem_wr_base_addr + MEM_LAST_ADDR);
-    buf_rdptr_int  = (shuffle_en & ct_mode) ? index_rand_offset + buf_count : buf_count; //TODO: flop?
+    buf_rdptr_int  = (shuffle_en & ct_mode) ? index_rand_offset + buf_count : buf_count;
     buf_rdptr      = (shuffle_en & ct_mode) ? buf_rdptr_f : buf_count;
     latch_chunk_rand_offset = arc_IDLE_WR_STAGE | arc_WR_MEM_WR_STAGE | arc_WR_WAIT_WR_STAGE;
     latch_index_rand_offset = ct_mode ? (buf_wrptr == (COEFF_PER_CLK-1)) : (gs_mode | (pwo_mode & incr_pw_rd_addr)) & (arc_RD_STAGE_RD_EXEC | (index_count == (COEFF_PER_CLK-1)));

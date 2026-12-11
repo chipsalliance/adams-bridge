@@ -87,7 +87,7 @@ typedef struct packed {
     logic [NTT_REG_SIZE-1:0] w1_i;
     logic [NTT_REG_SIZE-1:0] w2_i;
     logic [NTT_REG_SIZE-1:0] w3_i;
-    //input w for INTT operation that follows pwm. TODO: for only PWM/PWMA ops, this needs to be 0
+    //input w for INTT operation that follows pwm.
     logic [NTT_REG_SIZE-1:0] twiddle_w0_i;
     logic [NTT_REG_SIZE-1:0] twiddle_w1_i;
     logic [NTT_REG_SIZE-1:0] twiddle_w2_i;

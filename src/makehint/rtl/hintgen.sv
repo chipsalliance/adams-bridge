@@ -44,7 +44,6 @@ module hintgen
     logic r_eq_q_minus_gamma2;
     logic or1_res, or2_res, and_res, not_res;
 
-    //TODO: need flop here? commenting out for now
     // always_ff @(posedge clk or negedge reset_n) begin
     //     if (!reset_n)
     //         h <= 'b0;

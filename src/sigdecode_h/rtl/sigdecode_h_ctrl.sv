@@ -139,7 +139,7 @@ module sigdecode_h_ctrl
     //rd_ptr always starts reading from a curr poly index, so valid hints start from lsb. Meaning, there is no chance
     //that there is a hint in the lsb side that belongs to next poly and a hint that belongs to curr poly on the msb side 
     always_comb begin
-        hintsum_mux_sel = latch_hintsum ? hintsum_i : rem_hintsum; //in the first cycle, take hintsum //TODO: move to reg?
+        hintsum_mux_sel = latch_hintsum ? hintsum_i : rem_hintsum; //in the first cycle, take hintsum
         case(hintsum_mux_sel)
             'h0: curr_poly_mux = 'b0000;
             'h1: curr_poly_mux = 'b0001;

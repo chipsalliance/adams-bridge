@@ -128,7 +128,7 @@ module skdecode_ctrl
         else if (skdecode_enable)
             mem_wr_addr <= dest_base_addr;
         else if (arc_SKDEC_WR_STAGE_SKDEC_WR_T0)
-            mem_wr_addr <= mem_a_wr_req.addr; //Latch the last addr written, so we can continue from there for T0 poly //TODO revisit
+            mem_wr_addr <= mem_a_wr_req.addr; //Latch the last addr written, so we can continue from there for T0 poly
         else if (incr_wr_addr)
             mem_wr_addr <= mem_wr_addr_nxt;
     end
