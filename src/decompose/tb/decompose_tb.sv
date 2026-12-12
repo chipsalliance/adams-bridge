@@ -27,7 +27,7 @@ module decompose_tb
     import decompose_defines_pkg::*;
     import abr_params_pkg::*;
 #(
-    parameter NUM_WR = 4, //TODO: sample_buffer needs more writes than reads?
+    parameter NUM_WR = 4,
     parameter NUM_RD = 4,
     parameter BUFFER_DATA_W = 8,
     parameter REG_SIZE = 24

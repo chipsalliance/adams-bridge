@@ -23,10 +23,6 @@
 // Once the norm_check_done is asserted, the invalid flag needs to be latched at the top level
 // for future use in signing algo. Assuming it takes 1 cycle to latch the value, ready is asserted 1 cycle later
 // to let HLC know that norm_check operation is done for that vector and next one can be queued
-// TODO: see if this needs any changes
-
-// TODO: embed z and r0 checks in decompose?
-// TODO: need a restart input (other than zeroize)
 
 module norm_check_top
     import abr_params_pkg::*;

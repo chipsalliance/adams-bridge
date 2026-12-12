@@ -89,7 +89,7 @@ assign pwo_mode = (mode inside {pwm, pwa, pws});
 assign gs_mode = (mode == gs);
 assign pairwm_mode = mlkem & (mode == pairwm);
 
-//Input assignments - TODO: add input flops for u, v, w, and rnd?
+//Input assignments
 always_comb begin
     if (pwo_mode | pairwm_mode) begin
         u00 = pw_uvw_i.u0_i;

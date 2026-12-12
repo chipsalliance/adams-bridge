@@ -44,7 +44,7 @@ module ntt_ram_tdp_file
     input  wire  [DATA_WIDTH-1 : 0]  dinb,
     output logic [DATA_WIDTH-1 : 0]  doutb,
 
-    //TODO: temporary inputs. Remove after high-level memory is ready
+    //TB-only inputs to preload memory contents
     input wire load_tb_values,
     input wire load_random_values,
     input wire load_masked_values,
@@ -58,7 +58,7 @@ module ntt_ram_tdp_file
     logic [ABR_MEM_DATA_WIDTH-1:0] data_tb, masked_data_tb;
     logic [95:0] rand_input;
 
-    //for tb purpose - TODO: temp, remove after high-level memory is ready
+    //TB-only memory preload
     initial begin
         $display("In ram, initing mem_tb\n");
         $readmemh("ntt_unmasked_input.hex", mem_tb);

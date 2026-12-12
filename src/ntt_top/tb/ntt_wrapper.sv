@@ -15,8 +15,7 @@
 //======================================================================
 //
 // ntt_wrapper.sv
-// Temp Top level that contains NTT and mem
-// TODO: remove after top level NTT integration is done
+// TB-only wrapper that contains NTT and mem for block-level NTT testing
 //======================================================================
 
 module ntt_wrapper

@@ -26,8 +26,7 @@
 // 3. At the end of all polys, another write is required to 83rd byte with max index
 // vector
 // 4. Generate an invalid flag if any of the max indices is > 75 and keep it set until
-// a zeroize or restart is given (TODO: check how restart is given - in the form of a zeroize? Or do we keep track here)
-// TODO: we need a separate restart bit that is HW driven while zeroize is SW driven
+// a zeroize or restart is given
 // Restart bit is asserted for every signing iteration to reset sensitive flops
 //======================================================================
 
@@ -151,7 +150,7 @@ module makehint
     always_comb begin
         poly_done = incr_poly; //last_addr_read;
         poly_last = (poly_count == MLDSA_K-1);
-        flush_buffer = (read_fsm_state_ps == MH_FLUSH_SBUF); //poly_last & poly_done; //TODO: check to make sure all indexes have been processed before this flag goes high
+        flush_buffer = (read_fsm_state_ps == MH_FLUSH_SBUF); //poly_last & poly_done;
     end
 
     always_ff @(posedge clk or negedge reset_n) begin

@@ -41,7 +41,7 @@ module decompose_ctrl
     logic [ABR_MEM_ADDR_WIDTH-1:0] mem_rd_addr, mem_wr_addr;
     logic incr_rd_addr, incr_wr_addr;
     logic rst_rd_addr, rst_wr_addr;
-    logic last_poly_last_addr_rd; //TODO: confirm that decompose take 8 polys. If there's a case with 7 polys, need to change code
+    logic last_poly_last_addr_rd;
     logic last_poly_last_addr_wr;
     logic decompose_busy;
 

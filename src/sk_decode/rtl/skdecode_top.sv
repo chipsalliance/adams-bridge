@@ -22,7 +22,6 @@
 //  is transferred back to HLC only after the last poly has been written to memory
 // 5. Any invalid input in sk will trigger an error within skdecode and operation 
 // is stopped. An error interrupt must be set (TODO: by HLC?) to notify RV core
-// TODO: sk reg to skdecode interface. For now, assuming a mux. Can be shift reg?
 // 6. Note, this module interfaces with a key memory to retrieve sk input. Since the memory
 // interface is 32-bit data port, 8 s1s2 modules can be run in parallel to process 24-bits of data per cycle
 // and 4 t0 unpack modules can be run in parallel to process 52-bits of data per cycle. t0 operation
