@@ -402,7 +402,7 @@ always_comb begin
   end
 end
 
-always_ff @(posedge clk or negedge rst_b) begin : abr_kv_reg
+always_ff @(posedge clk) begin : abr_kv_reg
   if (!rst_b) begin
     kv_mldsa_seed_data_present <= '0;
     kv_mlkem_seed_data_present <= '0;
@@ -658,7 +658,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   `endif
 
   //without zeroize to make it more complex
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b)
       counter_reg <= '0;
     else
@@ -853,7 +853,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   end
 
   //Private Key and Decaps Key External Memory
-  always_ff @(posedge clk or negedge rst_b) begin : mldsa_privkey_lock_reg
+  always_ff @(posedge clk) begin : mldsa_privkey_lock_reg
     if (!rst_b) begin
       mldsa_privkey_lock <= '1;
       mlkem_dk_lock <= '1;
@@ -1030,7 +1030,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_comb sk_ram_rdata[1] = sk_bank1_mem_if.rdata_o;
 
   //private key read ports
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       api_reg_rdata <= '0;
     end else if (zeroize) begin
@@ -1094,7 +1094,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_comb signature_reg_rdata = {ABR_REG_WIDTH{api_sig_c_dec}} & signature_reg.enc.c[api_sig_c_addr] |
                                     {ABR_REG_WIDTH{api_sig_h_dec}} & signature_reg.enc.h[api_sig_h_addr];
 
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       signature_reg <= '0;
     end else if (zeroize) begin
@@ -1211,7 +1211,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   generate
     for (genvar g_stage = 1; g_stage <= SRAM_LATENCY; g_stage++) begin : read_en_stage
     //public key memory
-      always_ff @(posedge clk or negedge rst_b) begin
+      always_ff @(posedge clk) begin
         if (!rst_b) begin
           api_pubkey_re[g_stage] <= '0;
           api_pubkey_mem_addr[g_stage] <= '0;
@@ -1294,7 +1294,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic [15:0] kappa_sum;
   assign kappa_sum = kappa_reg + 16'(sampler_imm[2:0]);
 
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       msg_data <= '0;
     end else if (zeroize) begin
@@ -1333,7 +1333,7 @@ always_comb kv_mlkem_seed_data_present = '0;
 
   //If we're storing state directly into registers, do that here
   //Scratch register is a common set of flops used by all flows
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       abr_scratch_reg <= '0;
     end
@@ -1409,7 +1409,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   end
 
   // without zeroize to make it more complex
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       lfsr_seed_o <= '0;
       lfsr_entropy_reg <= '0;
@@ -1430,7 +1430,7 @@ always_comb kv_mlkem_seed_data_present = '0;
     end
   end
 
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       kappa_reg <= '0;
     end
@@ -1442,7 +1442,7 @@ always_comb kv_mlkem_seed_data_present = '0;
     end
   end
   
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       mldsa_valid_reg <= '0;
       mlkem_valid_reg <= '0;
@@ -1504,7 +1504,7 @@ always_comb kv_mlkem_seed_data_present = '0;
                                    (mlkem_encaps_process & mlkem_encaps_done) |
                                    (mlkem_decaps_process & mlkem_decaps_done);
 
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b)
       external_mu_mode <= 0;  
     else if (zeroize | mldsa_process_done)
@@ -1536,7 +1536,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_comb mldsa_verify_res_we = verify_valid & sampler_state_dv_i & (abr_instr.operand3 == MLDSA_DEST_VERIFY_RES_REG_ID);
   always_comb mldsa_verify_res_match = (sampler_state_data_i[(VERIFY_RES_NUM_DWORDS*32)-1:0] == signature_reg.enc.c);
 
-  always_ff @(posedge clk or negedge rst_b) begin : mldsa_verify_result
+  always_ff @(posedge clk) begin : mldsa_verify_result
     if (!rst_b)
       mldsa_verify_pass_reg <= 1'b0;
     else if (zeroize)
@@ -1576,7 +1576,7 @@ always_comb begin
   `endif
 end                              
 
-  always_ff @(posedge clk or negedge rst_b) 
+  always_ff @(posedge clk) 
   begin : error_detection
       if(!rst_b)
           error_flag_reg <= 1'b0;
@@ -1589,7 +1589,7 @@ end
   always_comb error_flag_edge = error_flag & (!error_flag_reg);
 
   //program counter
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if(!rst_b) begin
       abr_prog_cntr <= ABR_RESET;
     end
@@ -1811,7 +1811,7 @@ end
   
 //Message streaming mode
 //new input data available
-always_ff @(posedge clk or negedge rst_b) begin
+always_ff @(posedge clk) begin
   if (!rst_b) begin
     stream_msg_valid <= 0;
   end
@@ -1827,7 +1827,7 @@ end
 always_comb stream_msg_ip = stream_msg_mode & (abr_ctrl_fsm_ps == ABR_CTRL_MSG_LOAD) & (sampler_src == MLDSA_MSG_ID);
 
 //count how many dwords of ctx sent
-always_ff @(posedge clk or negedge rst_b) begin
+always_ff @(posedge clk) begin
   if (!rst_b) begin
     ctx_cnt <= 0;
   end
@@ -1897,7 +1897,7 @@ always_comb begin
 end
 
 //State flop
-always_ff @(posedge clk or negedge rst_b) begin : stream_msg_fsm_flops
+always_ff @(posedge clk) begin : stream_msg_fsm_flops
   if (!rst_b) begin
     stream_msg_fsm_ps <= MLDSA_MSG_IDLE;
   end
@@ -1995,7 +1995,7 @@ always_comb begin
   end
 end
 
-always_ff @(posedge clk or negedge rst_b) begin
+always_ff @(posedge clk) begin
   if (!rst_b) begin
     msg_cnt <= 0;
     msg_valid_o <= 0;
@@ -2128,7 +2128,7 @@ always_comb begin : ctrl_fsm_out_combo
 end
 
 //State flop
-always_ff @(posedge clk or negedge rst_b) begin : ctrl_fsm_flops
+always_ff @(posedge clk) begin : ctrl_fsm_flops
   if (!rst_b) begin
       abr_ctrl_fsm_ps <= ABR_CTRL_IDLE;
   end
@@ -2179,7 +2179,7 @@ always_comb recombine_mode_o =
 
 always_comb abr_instr = ((abr_prog_cntr == ABR_ZEROIZE) | (abr_prog_cntr == ABR_RESET)) ? '0 : abr_instr_o;
 
-always_ff @(posedge clk or negedge rst_b) begin
+always_ff @(posedge clk) begin
   if (!rst_b) begin
     zeroize_mem_addr <= 0;
     zeroize_mem_done <= 0;
@@ -2243,7 +2243,7 @@ always_comb zeroize_mem_o.addr = zeroize_mem_addr;
         .trigger_pulse(INTT_trigger)
     );
 
-    always_ff @(posedge clk or negedge rst_b) begin
+    always_ff @(posedge clk) begin
         if (!rst_b) begin
             NTT_raw_signal <= 'h0;
             PWM_raw_signal <= 'h0;
@@ -2318,7 +2318,7 @@ always_comb zeroize_mem_o.addr = zeroize_mem_addr;
 `ifdef ABR_ASSERT_ON
 `ifndef SYNTHESIS
   logic [1:0] lfsr_seed_pass_seen;
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) lfsr_seed_pass_seen <= '0;
     else if (zeroize || set_entropy || lfsr_enable_o) lfsr_seed_pass_seen <= '0;
     else if (sampler_state_dv_i) begin

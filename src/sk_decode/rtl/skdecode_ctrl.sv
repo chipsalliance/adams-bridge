@@ -84,7 +84,7 @@ module skdecode_ctrl
     logic arc_SKDEC_RD_T0_SKDEC_RD_IDLE;
 
     //skdecode counter
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             skdecode_count <= '0;
         else if (zeroize)
@@ -101,7 +101,7 @@ module skdecode_ctrl
     // Pace the memory reads to never overflow the buffer
     // Ensures that buffer is always supplied
     // Rotate the pacer each clock we are reading
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             mem_rd_pace <= '0;
         else if (zeroize)
@@ -120,7 +120,7 @@ module skdecode_ctrl
     //Write addr counter
     always_comb mem_wr_addr_nxt = (s1_mode | s2_mode) ? (mem_wr_addr + 2) : (mem_wr_addr + 1);
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             mem_wr_addr <= '0;
         else if (zeroize)
@@ -136,7 +136,7 @@ module skdecode_ctrl
     //Read addr counter
     always_comb kmem_rd_addr_nxt = t0_enable_fsm ? kmem_rd_addr + 'h2 : kmem_rd_addr + 1'b1;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             kmem_rd_addr <= '0;
         else if (zeroize)
@@ -148,7 +148,7 @@ module skdecode_ctrl
     end
 
     //Flags
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             s1_mode <= 1'b0;
             s2_mode <= 1'b0;
@@ -179,7 +179,7 @@ module skdecode_ctrl
         last_poly_last_addr = (skdecode_count == (((num_poly * MLDSA_N)/num_inst)-1));
     end
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             s1_done <= 1'b0;
             s2_done <= 1'b0;
@@ -210,7 +210,7 @@ module skdecode_ctrl
         arc_SKDEC_RD_T0_SKDEC_RD_IDLE = (read_fsm_state_ps == SKDEC_RD_T0) & last_poly_last_addr & s1_done & s2_done & t0_done;
     end
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             read_fsm_state_ps <= SKDEC_RD_IDLE;
         else if (zeroize)
@@ -291,7 +291,7 @@ module skdecode_ctrl
         arc_SKDEC_WR_STAGE_SKDEC_WR_IDLE = (write_fsm_state_ps == SKDEC_WR_STAGE) & s1_done & s2_done & t0_done;
     end
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             write_fsm_state_ps <= SKDEC_WR_IDLE;
         else if (zeroize)
@@ -353,7 +353,7 @@ module skdecode_ctrl
 
     end
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             s1s2_enable     <= 1'b0;
             t0_enable       <= 1'b0;
