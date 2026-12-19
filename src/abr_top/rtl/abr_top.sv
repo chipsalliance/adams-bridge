@@ -717,7 +717,7 @@ generate if (MASKING_EN) begin : ntt1_ctrl_mirror
   end
 end endgenerate
 
-always_ff @(posedge clk or negedge rst_b) begin
+always_ff @(posedge clk) begin
   if (!rst_b) begin
     sampler_ntt_dv_f <= 0;
   end
@@ -1265,7 +1265,7 @@ generate
 
     assign keccak_prng_flat = keccak_prng_out;
 
-    always_ff @(posedge clk or negedge rst_b) begin : keccak_rand_reg
+    always_ff @(posedge clk) begin : keccak_rand_reg
       if (!rst_b) begin
         keccak_rand_q <= '0;
       end else begin
@@ -1307,7 +1307,7 @@ always_comb begin
 end
 
 // Pipeline NTT[1] SIB read detect (1-cycle latency matching SIB memory)
-always_ff @(posedge clk or negedge rst_b) begin
+always_ff @(posedge clk) begin
   if (!rst_b)
     ntt_sib_rd_detect_d1 <= '0;
   else if (zeroize_reg)
@@ -1539,7 +1539,7 @@ end endgenerate
 //Pipeline read enables
 generate
   for (genvar g_stage = 1; g_stage <= SRAM_LATENCY; g_stage++) begin : read_en_stage
-    always_ff @(posedge clk or negedge rst_b) begin : read_en_flops
+    always_ff @(posedge clk) begin : read_en_flops
       if (!rst_b) begin
         ntt_mem_re[g_stage] <= '{default: '0};
         pwo_a_mem_re[g_stage] <= '{default: '0};
@@ -1600,7 +1600,7 @@ endgenerate
 
 generate
   for (genvar g_stage = 1; g_stage <= 1; g_stage++) begin : sib_read_en_stage
-    always_ff @(posedge clk or negedge rst_b) begin : sib_read_en_flops
+    always_ff @(posedge clk) begin : sib_read_en_flops
       if (!rst_b) begin
         sib_mem_re[g_stage] <= '0; 
       end
@@ -1671,7 +1671,7 @@ assign recombine_en_pipe[0] = recombine_en;
 
 generate
   for (genvar g_stage = 1; g_stage <= SRAM_LATENCY; g_stage++) begin : recombine_en_pipe_gen
-    always_ff @(posedge clk or negedge rst_b) begin
+    always_ff @(posedge clk) begin
       if (!rst_b)
         recombine_en_pipe[g_stage] <= 1'b0;
       else if (zeroize_reg)

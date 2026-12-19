@@ -106,7 +106,7 @@ module ntt_karatsuba_pairwm
     logic [3:0][MLKEM_REG_SIZE-1:0] w0_reg, w1_reg;
     logic [MLKEM_REG_SIZE-1:0]      m0_red_d1, m1_red_d1;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             z_reg       <= '0;
             m2_red_reg  <= '0;

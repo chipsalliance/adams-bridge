@@ -320,7 +320,7 @@ module abr_sampler_top
 
 //Count coefficients
 //Load and increment dest address
-always_ff @(posedge clk or negedge rst_b) begin
+always_ff @(posedge clk) begin
   if (!rst_b) begin
     coeff_cnt <= 0;
     dest_addr <= 0;
@@ -387,7 +387,7 @@ always_comb begin : sampler_fsm_out_comb
 end
 
 //State flop
-always_ff @(posedge clk or negedge rst_b) begin : sampler_fsm_flops
+always_ff @(posedge clk) begin : sampler_fsm_flops
   if (!rst_b) begin
       sampler_fsm_ps <= ABR_SAMPLER_IDLE;
   end
@@ -496,7 +496,7 @@ endgenerate
   logic [$clog2(REJB_MASKED_KECCAK_HOLD_MASKED+2)-1:0] rejb_hold_cnt;
   logic rejb_hold_active;
 
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b)                         sha3_state_dv_q <= 1'b0;
     else if (zeroize | sampler_start_i) sha3_state_dv_q <= 1'b0;
     else                                sha3_state_dv_q <= sha3_state_dv;
@@ -510,7 +510,7 @@ endgenerate
       always_comb rejb_hold_done   = 1'b1;
     end else begin : g_rejb_hold
       // Load counter only on the FIRST sha3_state_dv rise per rejb activation.
-      always_ff @(posedge clk or negedge rst_b) begin
+      always_ff @(posedge clk) begin
         if (!rst_b) begin
           rejb_hold_cnt  <= '0;
           rejb_hold_done <= 1'b0;
@@ -602,7 +602,7 @@ endgenerate
 
 generate
   for (genvar g_stage = 1; g_stage <= SRAM_LATENCY; g_stage++) begin : ntt_data_stage
-    always_ff  @(posedge clk or negedge rst_b) begin : delay_rejs_data
+    always_ff  @(posedge clk) begin : delay_rejs_data
       if (!rst_b) begin
         sampler_ntt_data[g_stage] <= '0;
       end
@@ -760,7 +760,7 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
 
   // Address delay chain to align with splitter output (2-cycle pipeline)
   logic [ABR_MEM_ADDR_WIDTH-1:0] split_addr_d1, split_addr_d2;
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       split_addr_d1 <= '0;
       split_addr_d2 <= '0;
