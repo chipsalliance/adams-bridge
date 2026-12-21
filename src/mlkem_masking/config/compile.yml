@@ -1,0 +1,14 @@
+---
+provides: [abr_mask_prng]
+schema_version: 2.4.0
+requires:
+  - abr_prim
+targets:
+  rtl:
+    directories: [$COMPILE_ROOT/rtl]
+    files:
+      - $COMPILE_ROOT/rtl/abr_mlkem_mask_prng.sv
+  tb:
+    directories: [$COMPILE_ROOT/rtl]
+    files:
+      - $COMPILE_ROOT/rtl/abr_mlkem_mask_prng.sv

@@ -283,6 +283,7 @@ module abr_top
 
   logic lfsr_enable;
   abr_lfsr_seed_t lfsr_seed;
+  abr_mask_prng_seed_t mask_prng_seed;
   logic [NTT_NUM_RAND_STREAMS-1:0][NTT_RAND_W-1:0] rand_bits;
 
   // Dedicated masked-Keccak randomness (independent of the NTT masking LFSRs
@@ -376,10 +377,14 @@ module abr_top
   abr_sram_be_if #(.ADDR_W(SIG_Z_MEM_ADDR_W), .DATA_W(SIG_Z_MEM_DATA_W)) sig_z_mem_if();
   abr_sram_be_if #(.ADDR_W(PK_MEM_ADDR_W), .DATA_W(PK_MEM_DATA_W)) pk_mem_if();
 
+  // Arithmetic-share splitter masks come from the masking PRNG (gen_mask_prng);
+  // the NTT LFSR streams keep only the shuffling indices.
+  localparam int MASK_PRNG_W = 384;
+  logic [MASK_PRNG_W-1:0] mask_prng_rand;
+  logic mask_prng_ready;
   logic [1:0][ABR_MEM_DATA_WIDTH-1:0] splitter_rand;
   logic [ABR_NUM_NTT-1:0][5:0] shuffling_rand;
   for (genvar gi = 0; gi < NTT_NUM_RAND_STREAMS; gi++) begin : gen_rand_assign
-    assign splitter_rand[gi]  = rand_bits[gi][ABR_MEM_DATA_WIDTH-1:0];
     if (gi < ABR_NUM_NTT) begin : gen_shuffle
       assign shuffling_rand[gi] = rand_bits[gi][ABR_MEM_DATA_WIDTH+5:ABR_MEM_DATA_WIDTH];
     end
@@ -594,6 +599,7 @@ abr_ctrl_inst
 
   .lfsr_enable_o(lfsr_enable),
   .lfsr_seed_o(lfsr_seed),
+  .mask_prng_seed_o(mask_prng_seed),
 
   .busy_o(busy_o),
   .zeroize_mem_o(zeroize_mem),
@@ -1205,6 +1211,73 @@ for (genvar gi = 0; gi < NTT_NUM_LFSR; gi++) begin : gen_lfsr
              [(gi % NTT_LFSRS_PER_STREAM)*NTT_LFSR_W +: NTT_LFSR_W] ==
     $past(lfsr_seed.ntt[gi]), clk, !rst_b)
 end
+
+// Masking PRNG for the arithmetic-share splitters (sampler, skdecode,
+// decompress): Trivium unrolled MASK_PRNG_W steps per cycle, so every cycle
+// delivers MASK_PRNG_W fresh keystream bits. Re-seeded together with the
+// LFSRs on every ABR_UOP_LFSR; key/IV from LFSR-seed pass 2.
+// Slices: [95:0] -> sampler, decompress and skdecode share a;
+//         [191:96] -> skdecode share b; [383:192] reserved.
+generate
+  if (MASKING_EN) begin : gen_mask_prng
+    abr_mlkem_mask_prng #(
+      .OUT_W(MASK_PRNG_W),
+      .OUT_REG(1'b1)
+    ) mask_prng_inst (
+      .clk_i(clk),
+      .rst_b(rst_b),
+      .zeroize_i(zeroize_reg),
+      .seed_en_i(lfsr_enable),
+      .key_i(mask_prng_seed.key),
+      .iv_i(mask_prng_seed.iv),
+      .rand_o(mask_prng_rand),
+      .ready_o(mask_prng_ready)
+    );
+    assign splitter_rand[0] = mask_prng_rand[0 +: ABR_MEM_DATA_WIDTH];
+    assign splitter_rand[1] = mask_prng_rand[ABR_MEM_DATA_WIDTH +: ABR_MEM_DATA_WIDTH];
+
+`ifndef SYNTHESIS
+    // A splitter consumes the PRNG word of the cycle before its data (registered
+    // mask), so the PRNG must be ready in both cycles. Consumers of slice [95:0]
+    // must not overlap, or two secrets would share one mask.
+    logic split_a_sampler, split_a_decomp, split_a_skdec, split_b_skdec;
+    assign split_a_sampler = sampler_top_inst.u_splitter.en_i;
+    assign split_a_decomp  = decompress_top_inst.u_splitter.en_i;
+    assign split_a_skdec   = skdecode_inst.u_splitter_a.en_i;
+    assign split_b_skdec   = skdecode_inst.u_splitter_b.en_i;
+    `ABR_ASSERT(MaskPrngReadyOnSplit_A,
+      (split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec) |->
+        mask_prng_ready && $past(mask_prng_ready), clk, !rst_b || zeroize_reg)
+    `ABR_ASSERT(MaskPrngSliceExclusive_A,
+      $onehot0({split_a_sampler, split_a_decomp, split_a_skdec}), clk, !rst_b)
+    // Health checks on the delivered words (false-fire probability <= 2^-91):
+    // the word changes every cycle, and the four 24-bit slots of slice [95:0]
+    // are never all a one-bit shift of the previous word's slots.
+    function automatic logic slots_shifted(input logic [ABR_MEM_DATA_WIDTH-1:0] cur,
+                                           input logic [ABR_MEM_DATA_WIDTH-1:0] prev);
+      logic up, down;
+      up = 1'b1; down = 1'b1;
+      for (int k = 0; k < abr_params_pkg::COEFF_PER_CLK; k++) begin
+        up   &= (cur[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1]);
+        down &= (cur[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1]);
+      end
+      return up | down;
+    endfunction
+    `ABR_ASSERT(MaskPrngFresh_A,
+      mask_prng_ready && $past(mask_prng_ready) |->
+        mask_prng_rand != $past(mask_prng_rand), clk, !rst_b || zeroize_reg)
+    `ABR_ASSERT(MaskPrngNoShift_A,
+      mask_prng_ready && $past(mask_prng_ready) |->
+        !slots_shifted(splitter_rand[0], $past(splitter_rand[0])), clk, !rst_b || zeroize_reg)
+`endif
+  end else begin : gen_no_mask_prng
+    assign mask_prng_rand   = '0;
+    assign mask_prng_ready  = 1'b0;
+    assign splitter_rand    = '0;
+  end
+endgenerate
 
 // Dedicated masked-Keccak randomness. Only instantiated when the masked Keccak
 // core exists (SHA3_MASKING_EN). KECCAK_PRNG_NUM free-running Trivium stream
