@@ -132,3 +132,34 @@ module abr_prim_tech_name_flop #(
 
 endmodule : abr_prim_tech_name_flop
 ```
+
+# Masking Seed Chain
+
+The masking seeds form a chain over all operations since reset:
+
+*   Every ML-KEM operation and every ML-DSA key generation or signing
+    operation XORs the `ABR_ENTROPY` registers into the 512-bit entropy pool
+    `lfsr_entropy_reg`.
+*   A SHAKE256 pass over the pool and the free-running `counter_reg` replaces
+    the pool and supplies the NTT LFSR seeds. A second SHAKE256 pass over the
+    refreshed pool and the counter supplies the Keccak PRNG seeds and the mask
+    PRNG key and IV. See
+    [Dual-NTT execution](AdamsBridge_MLDSA.md#dual-ntt-execution).
+
+Each seed therefore depends on every `ABR_ENTROPY` value written since reset,
+for example by ROM and then by runtime firmware. Predicting the masks of an
+operation requires all of that entropy, not only the most recent value. To
+keep the chain, the following `abr_ctrl` registers are cleared only by
+`rst_b`. Zeroize (`MLDSA_CTRL.ZEROIZE`, `MLKEM_CTRL.ZEROIZE` or
+`debugUnlock_or_scan_mode_switch`) does not clear them:
+
+*   `lfsr_entropy_reg`, the entropy pool;
+*   `lfsr_seed_o`, the NTT LFSR and Keccak PRNG seeds;
+*   `mask_prng_seed_o`, the key and IV of the mask PRNG;
+*   `counter_reg`, the free-running counter.
+
+These registers hold no key material. The mask PRNG state and output are
+cleared by zeroize. Firmware should write fresh entropy to `ABR_ENTROPY` before
+every operation, as in the programming sequences, so that each operation adds
+new entropy to the chain. Integrators who require this state to be cleared on
+debug unlock or on a scan-mode switch must assert `rst_b` for those events.

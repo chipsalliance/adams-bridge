@@ -1,0 +1,9 @@
++incdir+${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl
++incdir+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb
+${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_params_pkg.sv
+${ADAMSBRIDGE_ROOT}/src/ntt_top/rtl/ntt_defines_pkg.sv
+${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_adder.sv
+${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_ntt_add_sub_mod.sv
+${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_splitter.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_mask_prng.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_splitter.sv
