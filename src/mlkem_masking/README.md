@@ -1,19 +1,60 @@
-# Adams-Bridge mask PRNG
+# ML-KEM masking gadgets
 
-Mask randomness for the arithmetic-share splitters (`MASKING_EN = 1`).
+First-order, two-share masking gadgets for ML-KEM. The masked gadgets register
+their share outputs and use fresh randomness every cycle, so they are designed
+to be glitch-robust. The probing model checks glitch-extended probes for every
+masked gadget, and transition-extended probes for two consecutive transactions
+of the B2A and CBD lanes (see [Verification](#verification)).
 
 | Module | Function |
 |---|---|
 | `rtl/abr_mlkem_mask_prng.sv` | Mask PRNG: Trivium unrolled `OUT_W` steps per cycle, seeded per operation |
+| `rtl/abr_mlkem_rand_modq.sv` | Near-uniform mask values in `[0, q)`: `(R * q) >> K` (see [Mask distribution](#mask-distribution)) |
+| `rtl/abr_mlkem_masked_b2a_bit.sv` | Boolean bit to arithmetic mod q with public weight (2 stages) |
+| `rtl/abr_mlkem_masked_cbd_lane.sv` | Masked SamplePolyCBD coefficient (CBD mode) and Decompress_1 (MSG mode) |
 
-Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG
-and drives the `abr_splitter` masks from it; `abr_ctrl.sv` latches the mask
-PRNG seed. See
+Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG;
+`abr_sampler_top.sv` instantiates the masked CBD lanes and their
+`abr_mlkem_rand_modq`; `abr_ctrl.sv` latches the mask PRNG seed. See
 [Masking Seed Chain](../../docs/AdamsBridgeIntegrationSpecification.md#masking-seed-chain)
 in the Integration Specification.
 
+Synthesis must keep every gadget register (no retiming or register merging),
+and every random input must be fresh each cycle.
+
+## Mask distribution
+
+`abr_mlkem_rand_modq` maps a uniform K-bit word `R` to `r = (R * q) >> K` in
+`[0, q)` at a fixed rate of one value per cycle per lane (rejection sampling
+would be exactly uniform but needs a variable number of words). Every `r` is
+reached by `floor(2^K / q)` or `ceil(2^K / q)` words, so `r` has statistical
+distance `b(q - b) / (q * 2^K)` from uniform, `b = 2^K mod q`. With `K = 24`
+(the default) this is 4.0e-5 (about 2^-14.6).
+
+The probing checks use exactly uniform masks, so the first-order security of
+the arithmetic shares is statistical. `check_rand_modq_distribution` in
+`model/run_probing.py` enumerates all 2^24 words and computes, under the real
+mapping, the exact statistical distance between the secret classes of every
+glitch-extended B2A probe:
+
+- The largest is 5.6e-5, for the stage-2 input of `a_s0_q` (which sees `x_s1_q`
+  and `r0_q`). This is within the bound `2 * 4.0e-5`.
+- The output share `a_s0` alone is within 2.8e-5 (1.4e-5 for weight 1665).
+- A probe that sees several independent B2A outputs is within the sum of their
+  distances. For example, the CBD coefficient sum with `eta = 2` is within
+  1.1e-4 per transaction.
+
+`K = 24` follows from the mask PRNG width. The CBD lanes need up to 16 B2A
+conversions per cycle, and 16 x 24 = 384 bits, which is the PRNG width (the
+splitter uses the same 24-bit mapping). Each extra bit of `K` halves these
+bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
+
 ## Verification
 
+- `tb/`: self-checking VCS testbenches against FIPS 203 reference functions
+  (`abr_mlkem_mask_tb_pkg.sv`). Plusargs: `+SEED=<n>`, `+DUMP=<file>`, and the
+  negative controls `+MUTATE_EXPECTED`, `+MUTATE_ACTUAL`, `+DROP_OUTPUT`,
+  `+INJECT_X`, `+NO_ASSERT`; each control must turn a pass into a fail.
 - `tb/tb_abr_mlkem_mask_prng.sv` is not self-checking for the keystream. It
   checks warm-up, `ready_o` and zeroize inline and ends with
   `INLINE CHECKS PASSED (keystream unchecked ...)`. The keystream is checked by
@@ -26,21 +67,32 @@ in the Integration Specification.
   ML-KEM and ML-DSA (`+MLDSA`) mode. `model/splitter_mask_check.py` checks the
   ML-KEM mask distribution: the exact statistical distance of the mask mapping,
   an exhaustive share-0 histogram (`+EXH +HIST=<file>`, `--hist`) and a trace
-  (`+DUMP=<file>`, `--rtl-trace`). The controls `+MUTATE_ACTUAL`,
-  `+MUTATE_EXPECTED`, `+DROP_OUTPUT` and `+INJECT_X` must turn a pass into a
-  fail.
+  (`+DUMP=<file>`, `--rtl-trace`).
+- `model/`: register-level probing models (`maskmodel.py`, `gadgets.py`,
+  `run_probing.py`), FIPS 203 interval/mask checks (`fips203_bounds.py`), and
+  an RTL-trace-versus-model cross-check (`xcheck_rtl.py`).
+- Probing scope: every masked gadget is checked with glitch-extended probes,
+  and two consecutive transactions of the B2A and the CBD lane with
+  transition-extended probes (`--suite txn2`; `--suite quick` runs the small
+  exact cases). A transition probe sees two consecutive values of one
+  register, so two transactions cover every register of these feed-forward
+  gadgets. The second transaction has independent randomness and input
+  sharings, and its public parameters (B2A weight, CBD/MSG mode) may differ
+  from the first. The B2A is checked exactly for q = 7, 13 and 61, the CBD
+  lane exactly for q = 7 with eta = 1, and both by Monte Carlo, including
+  q = 3329. A stuck-randomness control (the second transaction reuses the
+  randomness of the first) must leak with transition probes and pass without
+  them, so the leak comes from the transitions. The model checks the RTL
+  structure with exactly uniform randomness, not a netlist.
 
 ```bash
 export ADAMSBRIDGE_ROOT=<repo>
+export ABR_PRIM_ROOT=$ADAMSBRIDGE_ROOT/src/abr_prim_generic ABR_PRIM_MODULE_PREFIX=abr_prim_generic
 vcs -full64 -sverilog -assert svaext +define+ABR_ASSERT_ON -timescale=1ns/1ps \
-    -f $ADAMSBRIDGE_ROOT/src/mlkem_masking/config/abr_mlkem_prng_tb.vf \
-    -top tb_abr_mlkem_mask_prng
-./simv +SEED=1 +DUMP=prng
-python3 model/trivium_ref.py --rtl-dump prng_a.txt --unroll 384
-python3 model/trivium_ref.py --rtl-dump prng_b.txt --unroll 384
-vcs -full64 -sverilog -assert svaext +define+ABR_ASSERT_ON -timescale=1ns/1ps \
-    -f $ADAMSBRIDGE_ROOT/src/mlkem_masking/config/abr_splitter_tb.vf \
-    -top tb_abr_splitter
-./simv +SEED=1 +N=4096 +DUMP=trace.txt
-python3 model/splitter_mask_check.py --rtl-trace trace.txt --min-rows 16000
+    -f $ADAMSBRIDGE_ROOT/src/mlkem_masking/config/abr_mlkem_masking_tb.vf \
+    -top tb_abr_mlkem_masked_cbd
+./simv +SEED=1
+./simv +SEED=7 +DUMP=dump.txt && python3 model/xcheck_rtl.py cbd dump.txt
+python3 model/run_probing.py --suite quick
+python3 model/run_probing.py --suite txn2
 ```
