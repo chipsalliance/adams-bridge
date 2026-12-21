@@ -3,8 +3,9 @@
 First-order, two-share masking gadgets for ML-KEM. The masked gadgets register
 their share outputs and use fresh randomness every cycle, so they are designed
 to be glitch-robust. The probing model checks glitch-extended probes for every
-masked gadget, and transition-extended probes for two consecutive transactions
-of the B2A and CBD lanes (see [Verification](#verification)).
+masked gadget, and transition-extended probes for the equality accumulator
+and two consecutive transactions of the B2A, CBD and interval lanes (see
+[Verification](#verification)).
 
 | Module | Function |
 |---|---|
@@ -12,8 +13,16 @@ of the B2A and CBD lanes (see [Verification](#verification)).
 | `rtl/abr_mlkem_rand_modq.sv` | Near-uniform mask values in `[0, q)`: `(R * q) >> K` (see [Mask distribution](#mask-distribution)) |
 | `rtl/abr_mlkem_masked_b2a_bit.sv` | Boolean bit to arithmetic mod q with public weight (2 stages) |
 | `rtl/abr_mlkem_masked_cbd_lane.sv` | Masked SamplePolyCBD coefficient (CBD mode) and Decompress_1 (MSG mode) |
+| `rtl/abr_mlkem_interval_bounds.sv` | Public preimage interval `[lo, lo+len)` of a code under Compress_d |
+| `rtl/abr_mlkem_masked_interval_lane.sv` | Masked `[Compress_d(a) == c]` for ciphertext checking |
+| `rtl/abr_mlkem_masked_eq_acc.sv` | Masked equality accumulation over all lanes and beats, no early exit |
+| `rtl/abr_mlkem_masked_ct_check.sv` | Masked ciphertext comparison `c == c'` on the compress pass |
 
-Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG;
+The interval lane reuses the v2.0.3 cells `src/abr_libs/rtl/abr_masked_full_adder.sv`
+and `abr_masked_AND.sv`; the accumulator uses `abr_prim_dom_and_2share`.
+
+Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG
+and the ciphertext check;
 `abr_sampler_top.sv` instantiates the masked CBD lanes and their
 `abr_mlkem_rand_modq`; `abr_ctrl.sv` latches the mask PRNG seed. See
 [Masking Seed Chain](../../docs/AdamsBridgeIntegrationSpecification.md#masking-seed-chain)
@@ -71,28 +80,30 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
 - `model/`: register-level probing models (`maskmodel.py`, `gadgets.py`,
   `run_probing.py`), FIPS 203 interval/mask checks (`fips203_bounds.py`), and
   an RTL-trace-versus-model cross-check (`xcheck_rtl.py`).
-- Probing scope: every masked gadget is checked with glitch-extended probes,
-  and two consecutive transactions of the B2A and the CBD lane with
-  transition-extended probes (`--suite txn2`; `--suite quick` runs the small
-  exact cases). A transition probe sees two consecutive values of one
+- Probing scope: every masked gadget is checked with glitch-extended probes.
+  Transition-extended probes are checked for the equality accumulator
+  (multi-beat unroll) and two consecutive transactions of the B2A, CBD lane
+  and interval lane (`--suite txn2`; `--suite quick` runs the small exact
+  cases). A transition probe sees two consecutive values of one
   register, so two transactions cover every register of these feed-forward
   gadgets. The second transaction has independent randomness and input
-  sharings, and its public parameters (B2A weight, CBD/MSG mode) may differ
-  from the first. The B2A is checked exactly for q = 7, 13 and 61, the CBD
-  lane exactly for q = 7 with eta = 1, and both by Monte Carlo, including
-  q = 3329. A stuck-randomness control (the second transaction reuses the
-  randomness of the first) must leak with transition probes and pass without
-  them, so the leak comes from the transitions. The model checks the RTL
-  structure with exactly uniform randomness, not a netlist.
+  sharings, and its public parameters (B2A weight, CBD/MSG mode, interval
+  bounds) may differ from the first. The B2A is checked exactly for q = 7, 13
+  and 61, the CBD lane exactly for q = 7 with eta = 1, and all three by Monte
+  Carlo, including q = 3329. A stuck-randomness control (the second
+  transaction reuses the randomness of the first) must leak with transition
+  probes; for the B2A and the CBD lane it also passes without them, so the leak
+  comes from the transitions. The model checks the RTL structure with
+  exactly uniform randomness, not a netlist.
 
 ```bash
 export ADAMSBRIDGE_ROOT=<repo>
 export ABR_PRIM_ROOT=$ADAMSBRIDGE_ROOT/src/abr_prim_generic ABR_PRIM_MODULE_PREFIX=abr_prim_generic
 vcs -full64 -sverilog -assert svaext +define+ABR_ASSERT_ON -timescale=1ns/1ps \
     -f $ADAMSBRIDGE_ROOT/src/mlkem_masking/config/abr_mlkem_masking_tb.vf \
-    -top tb_abr_mlkem_masked_cbd
+    -top tb_abr_mlkem_masked_interval
 ./simv +SEED=1
-./simv +SEED=7 +DUMP=dump.txt && python3 model/xcheck_rtl.py cbd dump.txt
+./simv +SEED=7 +DUMP=dump.txt && python3 model/xcheck_rtl.py interval dump.txt
 python3 model/run_probing.py --suite quick
 python3 model/run_probing.py --suite txn2
 ```

@@ -44,6 +44,7 @@ requires:
   - abr_ctrl_pkg
   - abr_libs
   - abr_mask_prng
+  - abr_mlkem_mask_ct
   - abr_sampler_top
   - ntt_top
   - decompose

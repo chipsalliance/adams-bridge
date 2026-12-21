@@ -139,6 +139,7 @@ module abr_top
   logic [1:0][ABR_MEM_DATA_WIDTH-1:0] recombine_data;
   logic                          recombine_en;
   logic [SRAM_LATENCY:0]         recombine_en_pipe;
+  logic [SRAM_LATENCY:0]         ct_check_pipe;        // decaps c == c' pass: no recombination for compress
   logic                          recombine_mode;       // 0 = MLDSA, 1 = MLKEM (stable for entire op)
   mem_if_t [ABR_NUM_NTT-1:0] ntt_mem_wr_req;
   logic [ABR_NUM_NTT-1:0][2:0][ABR_MEM_ADDR_WIDTH-1:0] ntt_mem_wr_req_mux;
@@ -383,6 +384,10 @@ module abr_top
   logic [MASK_PRNG_W-1:0] mask_prng_rand;
   logic mask_prng_ready;
   logic [1:0][ABR_MEM_DATA_WIDTH-1:0] splitter_rand;
+  // Masked ciphertext comparison (decaps c == c'), see g_ct_check.
+  localparam int CT_RAND_W = COEFF_PER_CLK*(5*MLKEM_Q_WIDTH-1) + COEFF_PER_CLK + (2*COEFF_PER_CLK-1);
+  logic mlkem_ct_check;
+  logic ct_busy, ct_result_valid, ct_eq_s0, ct_eq_s1;
   logic [ABR_NUM_NTT-1:0][5:0] shuffling_rand;
   for (genvar gi = 0; gi < NTT_NUM_RAND_STREAMS; gi++) begin : gen_rand_assign
     if (gi < ABR_NUM_NTT) begin : gen_shuffle
@@ -580,6 +585,10 @@ abr_ctrl_inst
   .compress_mode_o(compress_mode),
   .compress_num_poly_o(compress_num_poly),
   .compress_compare_mode_o(compress_compare_mode),
+  .mlkem_ct_check_o(mlkem_ct_check),
+  .mlkem_ct_result_valid_i(ct_result_valid),
+  .mlkem_ct_eq_s0_i(ct_eq_s0),
+  .mlkem_ct_eq_s1_i(ct_eq_s1),
   .compress_done_i(compress_done),
   .compress_compare_failed_i(compress_compare_failed),
   .compress_api_rw_en_i(compress_api_rw_en),
@@ -1268,6 +1277,14 @@ generate
     `ABR_ASSERT(MaskPrngReadyOnCbd_A,
       cbd_bank_in_valid |-> $past(cbd_bank_on) && $past(mask_prng_ready), clk, !rst_b || zeroize_reg)
     `ABR_COVER(MaskPrngCbdUse_C, cbd_bank_in_valid, clk, !rst_b)
+    // The masked ciphertext comparison uses the word of every cycle it is busy
+    // (rand_i is gated off otherwise). No splitter or CBD conversion may draw on
+    // a word it uses, and the PRNG must be running throughout.
+    `ABR_ASSERT(MaskPrngCtExclusive_A,
+      (ct_busy || $past(ct_busy)) |->
+        !(split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec | cbd_bank_on), clk, !rst_b)
+    `ABR_ASSERT(MaskPrngReadyOnCt_A, ct_busy |-> mask_prng_ready, clk, !rst_b || zeroize_reg)
+    `ABR_COVER(MaskPrngCtUse_C, ct_busy, clk, !rst_b)
     // Health checks on the delivered words (false-fire probability <= 2^-91):
     // the word changes every cycle, and the four 24-bit slots of slice [95:0]
     // are never all a one-bit shift of the previous word's slots.
@@ -1765,6 +1782,11 @@ always_comb begin
     compress_mem_rd_data  = recombine_data[0] | recombine_data[1];
     decomp_mem_rd_data[0] = recombine_data[0] | recombine_data[1];
   end
+  // The decaps ciphertext comparison is done on the shares (g_ct_check); the
+  // compress engine only streams the ciphertext and gets no c' data.
+  if (MASKING_EN && ct_check_pipe[SRAM_LATENCY]) begin
+    compress_mem_rd_data = '0;
+  end
 end
 
 //======================================================================
@@ -1774,16 +1796,21 @@ end
 //======================================================================
 
 assign recombine_en_pipe[0] = recombine_en;
+assign ct_check_pipe[0]     = MASKING_EN & mlkem_ct_check;
 
 generate
   for (genvar g_stage = 1; g_stage <= SRAM_LATENCY; g_stage++) begin : recombine_en_pipe_gen
     always_ff @(posedge clk or negedge rst_b) begin
-      if (!rst_b)
+      if (!rst_b) begin
         recombine_en_pipe[g_stage] <= 1'b0;
-      else if (zeroize_reg)
+        ct_check_pipe[g_stage]     <= 1'b0;
+      end else if (zeroize_reg) begin
         recombine_en_pipe[g_stage] <= 1'b0;
-      else
+        ct_check_pipe[g_stage]     <= 1'b0;
+      end else begin
         recombine_en_pipe[g_stage] <= recombine_en_pipe[g_stage-1];
+        ct_check_pipe[g_stage]     <= ct_check_pipe[g_stage-1];
+      end
     end
   end
 endgenerate
@@ -1792,6 +1819,7 @@ endgenerate
 // (abr_ctrl operand1→pw_base_addr_b swap). Single-port consumers fire on one
 // bank/cycle; the inactive bank sees share0=share1=0 → recombine=0, harmless.
 // SIGENCODE_R/SKENCODE_R/PWR2RND_R fire both banks concurrently (port↔bank fixed).
+// COMPRESS_R reads of the decaps ciphertext comparison are excluded (ct_check_pipe).
 always_comb begin
   for (int unsigned bank = 0; bank < 2; bank++) begin
     recombine_share0[bank] = '0;
@@ -1806,7 +1834,7 @@ always_comb begin
                    (pwo_b_mem_re0_bank[SRAM_LATENCY][0][bank] |
                     normcheck_mem_re0_bank[SRAM_LATENCY][bank] |
                     sigencode_mem_re0_bank[SRAM_LATENCY][bank] |
-                    compress_mem_re0_bank[SRAM_LATENCY][bank]  |
+                    (compress_mem_re0_bank[SRAM_LATENCY][bank] & ~ct_check_pipe[SRAM_LATENCY]) |
                     skencode_mem_re0_bank[SRAM_LATENCY][bank]  |
                     decomp_mem_re0_bank[SRAM_LATENCY][0][bank] |
                     pwr2rnd_mem_re0_bank[SRAM_LATENCY][bank]);
@@ -1822,7 +1850,7 @@ always_comb begin
     other_src_sel = recombine_en_pipe[SRAM_LATENCY] &
                     (pwo_b_mem_re[SRAM_LATENCY][0][i] |
                      normcheck_mem_re[SRAM_LATENCY][i] |
-                     compress_mem_re[SRAM_LATENCY][i] |
+                     (compress_mem_re[SRAM_LATENCY][i] & ~ct_check_pipe[SRAM_LATENCY]) |
                      decomp_mem_re[SRAM_LATENCY][0][i]);
     for (int unsigned bank = 0; bank < 2; bank++) begin
       recombine_share0[bank] |= ({ABR_MEM_DATA_WIDTH{other_src_sel}} & abr_mem_rdata[0][i]);
@@ -1873,6 +1901,106 @@ end
 
 //Read data valids
 always_comb compress_mem_rd_data_valid = (|compress_mem_re[SRAM_LATENCY]) || (|compress_mem_re0_bank[SRAM_LATENCY]);
+
+//======================================================================
+// Masked ciphertext comparison for ML-KEM decapsulation. During the decaps
+// COMPRESS_R compare passes (u', v'), the two shares of every beat are tapped
+// separately from the regular and masked memories (same read enables as the
+// compress consumer) and compared, share-wise, against the public ciphertext
+// words the compress engine reads from the API memory. The compress engine
+// gets no c' data in these passes (its compare result is unused), and the
+// Boolean-shared result is recombined only in abr_ctrl, into decaps_valid.
+//======================================================================
+generate if (MASKING_EN) begin : g_ct_check
+  logic [ABR_MEM_DATA_WIDTH-1:0] ct_share0, ct_share1;
+  always_comb begin
+    ct_share0 = '0;
+    ct_share1 = '0;
+    for (int unsigned bank = 0; bank < 2; bank++) begin
+      ct_share0 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re0_bank[SRAM_LATENCY][bank]}} & abr_mem_rdata0_bank[0][bank]);
+      ct_share1 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re0_bank[SRAM_LATENCY][bank]}} & abr_mem_rdata0_bank[MASKED_IDX][bank]);
+    end
+    for (int unsigned i = 1; i < 3; i++) begin
+      ct_share0 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re[SRAM_LATENCY][i]}} & abr_mem_rdata[0][i]);
+      ct_share1 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re[SRAM_LATENCY][i]}} & abr_mem_rdata[MASKED_IDX][i]);
+    end
+  end
+
+  if (CT_RAND_W > MASK_PRNG_W) begin : gen_ct_rand_w_check
+    $error("CT_RAND_W exceeds MASK_PRNG_W");
+  end
+
+  abr_mlkem_masked_ct_check #(
+    .Q          (MLKEM_Q),
+    .QW         (MLKEM_Q_WIDTH),
+    .LANES      (COEFF_PER_CLK),
+    .SLOT_W     (REG_SIZE),
+    .WORD_W     (ABR_REG_WIDTH),
+    .DU         (11),
+    .DV         (5),
+    .MODE_DU    (2'(compress_defines_pkg::compress11)),
+    .MODE_DV    (2'(compress_defines_pkg::compress5)),
+    .EXP_BEATS  ((MLKEM_K + 1) * (MLKEM_N / COEFF_PER_CLK)),
+    .FIFO_DEPTH (8)
+  ) ct_check_inst (
+    .clk_i          (clk),
+    .rst_b          (rst_b),
+    .zeroize_i      (zeroize_reg),
+    .ct_mode_i      (mlkem_ct_check),
+    .cmp_enable_i   (compress_enable),
+    .cmp_done_i     (compress_done),
+    .cmp_mode_i     (compress_mode),
+    .share_valid_i  (compress_mem_rd_data_valid),
+    .share0_i       (ct_share0),
+    .share1_i       (ct_share1),
+    .code_valid_i   (compress_api_rd_data_valid),
+    .code_i         (compress_api_rd_data),
+    .rand_i         (mask_prng_rand[CT_RAND_W-1:0]),
+    .busy_o         (ct_busy),
+    .result_valid_o (ct_result_valid),
+    .eq_s0_o        (ct_eq_s0),
+    .eq_s1_o        (ct_eq_s1)
+  );
+
+`ifndef SYNTHESIS
+  // Every decaps compare pass is observed by the masked comparison.
+  `ABR_ASSERT(MlkemCtObserved_A,
+    compress_enable && compress_compare_mode && abr_ctrl_inst.mlkem_decaps_process |-> mlkem_ct_check,
+    clk, !rst_b || zeroize_reg)
+  // No unmasked c' is formed: during the masked comparison the recombiners
+  // get no shares and the compress engine gets no data.
+  `ABR_ASSERT(MlkemCtNoRecombine_A,
+    ct_check_pipe[SRAM_LATENCY] |-> (recombine_share0 == '0) && (recombine_share1 == '0) && (compress_mem_rd_data == '0),
+    clk, !rst_b || zeroize_reg)
+  // The masked comparison is the only way a decaps becomes valid.
+  logic sva_ct_result_seen;
+  always_ff @(posedge clk or negedge rst_b) begin
+    if (!rst_b) begin
+      sva_ct_result_seen <= 1'b0;
+    end else if (zeroize_reg) begin
+      sva_ct_result_seen <= 1'b0;
+    end else if (mlkem_ct_check && compress_enable && !ct_busy) begin
+      sva_ct_result_seen <= 1'b0;
+    end else if (ct_result_valid) begin
+      sva_ct_result_seen <= 1'b1;
+    end
+  end
+  `ABR_ASSERT(MlkemDecapsValidFromCt_A,
+    $rose(abr_ctrl_inst.decaps_valid) |-> $past(ct_result_valid && (ct_eq_s0 ^ ct_eq_s1)),
+    clk, !rst_b || zeroize_reg)
+  // The result is available before the decaps shared-key write.
+  `ABR_ASSERT(MlkemCtBeforeK_A,
+    sampler_state_dv && (abr_ctrl_inst.abr_instr.operand3 == MLKEM_DEST_K_REG_ID) && abr_ctrl_inst.mlkem_decaps_process |->
+      sva_ct_result_seen && !ct_busy, clk, !rst_b || zeroize_reg)
+  `ABR_COVER(MlkemCtAccept_C, ct_result_valid && (ct_eq_s0 ^ ct_eq_s1), clk, !rst_b)
+  `ABR_COVER(MlkemCtReject_C, ct_result_valid && !(ct_eq_s0 ^ ct_eq_s1), clk, !rst_b)
+`endif
+end else begin : g_no_ct_check
+  assign ct_busy         = 1'b0;
+  assign ct_result_valid = 1'b0;
+  assign ct_eq_s0        = 1'b0;
+  assign ct_eq_s1        = 1'b0;
+end endgenerate
 always_comb makehint_mem_rd_data_valid = (|makehint_mem_re[SRAM_LATENCY]);
 always_comb sib_mem_rd_data_valid = (|sib_mem_re[1]);
 always_comb normcheck_mem_rd_data_valid = (|normcheck_mem_re[SRAM_LATENCY]) || (|normcheck_mem_re0_bank[SRAM_LATENCY]);

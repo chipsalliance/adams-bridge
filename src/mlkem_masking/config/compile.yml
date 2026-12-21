@@ -31,12 +31,37 @@ targets:
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_b2a_bit.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_cbd_lane.sv
 ---
+provides: [abr_mlkem_mask_ct]
+schema_version: 2.4.0
+requires:
+  - abr_prim
+targets:
+  rtl:
+    directories: [$COMPILE_ROOT/rtl]
+    files:
+      - $COMPILE_ROOT/../abr_libs/rtl/abr_masked_AND.sv
+      - $COMPILE_ROOT/../abr_libs/rtl/abr_masked_full_adder.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_interval_bounds.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_interval_lane.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_eq_acc.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_ct_check.sv
+  tb:
+    directories: [$COMPILE_ROOT/rtl]
+    files:
+      - $COMPILE_ROOT/../abr_libs/rtl/abr_masked_AND.sv
+      - $COMPILE_ROOT/../abr_libs/rtl/abr_masked_full_adder.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_interval_bounds.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_interval_lane.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_eq_acc.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_ct_check.sv
+---
 provides: [abr_mlkem_masking]
 schema_version: 2.4.0
 requires:
   - abr_prim
   - abr_mask_prng
   - abr_mlkem_mask_cbd
+  - abr_mlkem_mask_ct
 targets:
   rtl:
     directories: [$COMPILE_ROOT/rtl]
@@ -46,3 +71,5 @@ targets:
     files:
       - $COMPILE_ROOT/tb/abr_mlkem_mask_tb_pkg.sv
       - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_cbd.sv
+      - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_interval.sv
+      - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_eq_acc.sv

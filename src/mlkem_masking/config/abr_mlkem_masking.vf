@@ -14,7 +14,13 @@ ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_flop.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_flop_en.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_xor2.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_dom_and_2share.sv
+${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_masked_AND.sv
+${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_masked_full_adder.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_rand_modq.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_b2a_bit.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_cbd_lane.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_interval_bounds.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_interval_lane.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_eq_acc.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_ct_check.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_mask_prng.sv
