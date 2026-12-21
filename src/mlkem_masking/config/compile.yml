@@ -35,6 +35,7 @@ provides: [abr_mlkem_mask_ct]
 schema_version: 2.4.0
 requires:
   - abr_prim
+  - abr_mlkem_mask_cbd
 targets:
   rtl:
     directories: [$COMPILE_ROOT/rtl]
@@ -43,8 +44,12 @@ targets:
       - $COMPILE_ROOT/../abr_libs/rtl/abr_masked_full_adder.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_interval_bounds.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_interval_lane.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_interval_bank.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_eq_acc.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_ct_check.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_decode.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_mu.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_key_select.sv
   tb:
     directories: [$COMPILE_ROOT/rtl]
     files:
@@ -52,8 +57,12 @@ targets:
       - $COMPILE_ROOT/../abr_libs/rtl/abr_masked_full_adder.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_interval_bounds.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_interval_lane.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_interval_bank.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_eq_acc.sv
       - $COMPILE_ROOT/rtl/abr_mlkem_masked_ct_check.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_decode.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_mu.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_key_select.sv
 ---
 provides: [abr_mlkem_masking]
 schema_version: 2.4.0
@@ -73,3 +82,4 @@ targets:
       - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_cbd.sv
       - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_interval.sv
       - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_eq_acc.sv
+      - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_key_select.sv
