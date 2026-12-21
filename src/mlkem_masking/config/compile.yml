@@ -12,3 +12,37 @@ targets:
     directories: [$COMPILE_ROOT/rtl]
     files:
       - $COMPILE_ROOT/rtl/abr_mlkem_mask_prng.sv
+---
+provides: [abr_mlkem_mask_cbd]
+schema_version: 2.4.0
+requires:
+  - abr_prim
+targets:
+  rtl:
+    directories: [$COMPILE_ROOT/rtl]
+    files:
+      - $COMPILE_ROOT/rtl/abr_mlkem_rand_modq.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_b2a_bit.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_cbd_lane.sv
+  tb:
+    directories: [$COMPILE_ROOT/rtl]
+    files:
+      - $COMPILE_ROOT/rtl/abr_mlkem_rand_modq.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_b2a_bit.sv
+      - $COMPILE_ROOT/rtl/abr_mlkem_masked_cbd_lane.sv
+---
+provides: [abr_mlkem_masking]
+schema_version: 2.4.0
+requires:
+  - abr_prim
+  - abr_mask_prng
+  - abr_mlkem_mask_cbd
+targets:
+  rtl:
+    directories: [$COMPILE_ROOT/rtl]
+    files: []
+  tb:
+    directories: [$COMPILE_ROOT/rtl, $COMPILE_ROOT/tb]
+    files:
+      - $COMPILE_ROOT/tb/abr_mlkem_mask_tb_pkg.sv
+      - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_cbd.sv

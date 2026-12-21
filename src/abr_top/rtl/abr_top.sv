@@ -685,6 +685,7 @@ sampler_top_inst
 
   .split_en_i(split_en),
   .rand_i(splitter_rand[0]),
+  .cbd_rand_i(mask_prng_rand),
 
   // Dedicated masked-Keccak randomness (DOM multipliers). The sequencer always
   // seeds the Trivium PRNGs before issuing a masked SHA3 op, and the registered
@@ -1219,7 +1220,8 @@ end
 // the shared seeds-valid pulse: the key/IV are latched on the same pass-2 beat
 // as the Keccak PRNG seeds, so a dedicated enable would fire on the same cycle.
 // Slices: [95:0] -> sampler, decompress and skdecode share a;
-//         [191:96] -> skdecode share b; [383:192] reserved.
+//         [191:96] -> skdecode share b;
+//         [383:0] -> masked CBD bank in the sampler (exclusive with all splitters).
 generate
   if (MASKING_EN) begin : gen_mask_prng
     abr_mlkem_mask_prng #(
@@ -1237,6 +1239,9 @@ generate
     );
     assign splitter_rand[0] = mask_prng_rand[0 +: ABR_MEM_DATA_WIDTH];
     assign splitter_rand[1] = mask_prng_rand[ABR_MEM_DATA_WIDTH +: ABR_MEM_DATA_WIDTH];
+    if (MASK_PRNG_W != abr_sampler_pkg::CBD_MASK_RAND_W) begin : gen_cbd_rand_w_check
+      $error("MASK_PRNG_W must equal CBD_MASK_RAND_W");
+    end
 
 `ifndef SYNTHESIS
     // A splitter consumes the PRNG word of the cycle before its data (registered
@@ -1252,6 +1257,19 @@ generate
         mask_prng_ready && $past(mask_prng_ready), clk, !rst_b || zeroize_reg)
     `ABR_ASSERT(MaskPrngSliceExclusive_A,
       $onehot0({split_a_sampler, split_a_decomp, split_a_skdec}), clk, !rst_b)
+    // The masked CBD bank uses the whole word in the cycles it is enabled; a
+    // splitter uses the word of the cycle before en_i. No overlap either way.
+    logic cbd_bank_on, cbd_bank_in_valid;
+    assign cbd_bank_on       = sampler_top_inst.cbd_masked_q;
+    assign cbd_bank_in_valid = sampler_top_inst.cbd_m_in_valid;
+    `ABR_ASSERT(MaskPrngCbdExclusive_A,
+      (cbd_bank_on || $past(cbd_bank_on)) |->
+        !(split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec), clk, !rst_b)
+    // A CBD conversion at t uses r = modq(word(t-1)): the bank was enabled and
+    // the PRNG ready in that cycle.
+    `ABR_ASSERT(MaskPrngReadyOnCbd_A,
+      cbd_bank_in_valid |-> $past(cbd_bank_on) && $past(mask_prng_ready), clk, !rst_b || zeroize_reg)
+    `ABR_COVER(MaskPrngCbdUse_C, cbd_bank_in_valid, clk, !rst_b)
     // Health checks on the delivered words (false-fire probability <= 2^-91):
     // the word changes every cycle, and the four 24-bit slots of slice [95:0]
     // are never all a one-bit shift of the previous word's slots.
@@ -1273,6 +1291,21 @@ generate
     `ABR_ASSERT(MaskPrngNoShift_A,
       mask_prng_ready && $past(mask_prng_ready) |->
         !slots_shifted(splitter_rand[0], $past(splitter_rand[0])), clk, !rst_b || zeroize_reg)
+    function automatic logic word_shifted(input logic [MASK_PRNG_W-1:0] cur,
+                                          input logic [MASK_PRNG_W-1:0] prev);
+      logic up, down;
+      up = 1'b1; down = 1'b1;
+      for (int k = 0; k < MASK_PRNG_W/abr_params_pkg::REG_SIZE; k++) begin
+        up   &= (cur[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1]);
+        down &= (cur[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1]);
+      end
+      return up | down;
+    endfunction
+    `ABR_ASSERT(MaskPrngWordNoShift_A,
+      mask_prng_ready && $past(mask_prng_ready) |->
+        !word_shifted(mask_prng_rand, $past(mask_prng_rand)), clk, !rst_b || zeroize_reg)
 `endif
   end else begin : gen_no_mask_prng
     assign mask_prng_rand   = '0;
