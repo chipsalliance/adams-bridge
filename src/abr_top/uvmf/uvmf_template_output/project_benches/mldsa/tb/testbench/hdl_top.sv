@@ -176,7 +176,40 @@ import kv_defines_pkg::*;
 
 
     abr_top_cov_bind i_abr_top_cov_bind();
-    
+
+  // pragma uvmf custom perf_monitor begin
+  // Observation only. One line per operation, from the rising to the falling
+  // edge of dut.busy_o:  PERF,<op>,cycles=<N>
+  // The label is captured while busy_o is low and a command is pending.
+  longint unsigned perf_cycle_cnt = 0;
+  longint unsigned perf_op_start  = 0;
+  logic            perf_busy_prev = 1'b0;
+  string           perf_op_label  = "UNKNOWN";
+
+  always @(posedge clk) begin : abr_perf_monitor
+    automatic logic cur_busy = dut.busy_o;
+    if (~cur_busy) begin
+      if (|dut.abr_ctrl_inst.mlkem_cmd_reg) begin
+        case (dut.abr_ctrl_inst.mlkem_cmd_reg)
+          abr_params_pkg::MLKEM_KEYGEN:     perf_op_label = "MLKEM_KEYGEN";
+          abr_params_pkg::MLKEM_ENCAPS:     perf_op_label = "MLKEM_ENCAPS";
+          abr_params_pkg::MLKEM_DECAPS:     perf_op_label = "MLKEM_DECAPS";
+          abr_params_pkg::MLKEM_KEYGEN_DEC: perf_op_label = "MLKEM_KEYGEN_DEC";
+          default:                          perf_op_label = "UNKNOWN_KEM";
+        endcase
+      end else if (|dut.abr_ctrl_inst.mldsa_cmd_reg) begin
+        perf_op_label = $sformatf("MLDSA_%0d", dut.abr_ctrl_inst.mldsa_cmd_reg);
+      end
+    end
+    if (~perf_busy_prev & cur_busy) perf_op_start = perf_cycle_cnt;
+    if (perf_busy_prev & ~cur_busy)
+      $display("PERF,%s,cycles=%0d", perf_op_label, perf_cycle_cnt - perf_op_start);
+    perf_busy_prev = cur_busy;
+    // Counted in this process so start and end read it consistently.
+    perf_cycle_cnt++;
+  end
+  // pragma uvmf custom perf_monitor end
+
   initial begin
     import uvm_pkg::uvm_config_db;
   end
