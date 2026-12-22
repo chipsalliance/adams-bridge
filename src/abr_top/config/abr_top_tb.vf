@@ -44,6 +44,7 @@ ${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_adder.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_add_sub_mod.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_ntt_add_sub_mod.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_splitter.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_mask_prng.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_recombiner.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_alert_pkg.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_mubi_pkg.sv
@@ -83,6 +84,15 @@ ${ADAMSBRIDGE_ROOT}/src/abr_sha3/rtl/abr_keccak_round.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_sha3/rtl/abr_keccak_2share.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_sha3/rtl/abr_sha3pad.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_sha3/rtl/abr_sha3.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_rand_modq.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_b2a_bit.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_cbd_lane.sv
+${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_masked_AND.sv
+${ADAMSBRIDGE_ROOT}/src/abr_libs/rtl/abr_masked_full_adder.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_interval_bounds.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_interval_lane.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_eq_acc.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_ct_check.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_sampler_top/rtl/abr_sampler_top.sv
 ${ADAMSBRIDGE_ROOT}/src/barrett_reduction/rtl/barrett_reduction.sv
 ${ADAMSBRIDGE_ROOT}/src/ntt_top/rtl/ntt_butterfly.sv

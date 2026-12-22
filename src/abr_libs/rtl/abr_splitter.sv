@@ -24,10 +24,10 @@
 // Supports MLDSA (q=8380417, 23-bit coefficients) and MLKEM (q=3329, 12-bit).
 // `ready_o` indicates when (share0_o, share1_o) are stable; the wrapper
 // uses it directly as the downstream DV strobe.
-// Randomness is external: 96 bits per cycle, one 24-bit slot per coefficient.
-// The mask is derived from the rand_i word of the previous cycle and
-// registered (rand_red_q), so the data-to-share latency is unchanged and the
-// mask logic is off the data path.
+// Randomness is external: 96 fresh bits every cycle (one 24-bit slot per
+// coefficient), e.g. from abr_mlkem_mask_prng. The mask is derived from the
+// rand_i word of the previous cycle and registered (rand_red_q), so the
+// data-to-share latency is unchanged and the mask logic is off the data path.
 //   MLKEM: r = (R24 * q) >> 24 over the full 24-bit slot (each r in [0, q)
 //          has 5039 or 5040 preimages).
 //   MLDSA: r = R23 or R23 - q (single conditional subtraction).

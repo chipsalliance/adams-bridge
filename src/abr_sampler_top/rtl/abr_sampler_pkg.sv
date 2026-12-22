@@ -85,6 +85,11 @@ package abr_sampler_pkg;
   parameter CBD_PISO_BUFFER_W    = 1344;
   parameter CBD_PISO_INPUT_RATE  = 1088;
   parameter CBD_PISO_OUTPUT_RATE = CBD_NUM_SAMPLERS*CBD_SAMPLE_W;
+  // Masked CBD bank: one fresh value in [0, q) per Boolean-to-arithmetic
+  // conversion, derived from CBD_MASK_RAND_K uniform bits (abr_mlkem_rand_modq).
+  parameter CBD_MASK_RAND_K      = 24;
+  parameter CBD_MASK_RAND_N      = CBD_NUM_SAMPLERS*CBD_SAMPLE_W;
+  parameter CBD_MASK_RAND_W      = CBD_MASK_RAND_N*CBD_MASK_RAND_K; //384
 
 
   //declare fsm state variables

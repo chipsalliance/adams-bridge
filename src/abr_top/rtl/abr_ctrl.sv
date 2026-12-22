@@ -155,6 +155,10 @@ module abr_ctrl
   output logic compress_enable_o,
   output compress_mode_t compress_mode_o,
   output logic compress_compare_mode_o,
+  output logic mlkem_ct_check_o,
+  input logic mlkem_ct_result_valid_i,
+  input logic mlkem_ct_eq_s0_i,
+  input logic mlkem_ct_eq_s1_i,
   output logic [2:0] compress_num_poly_o,
   input logic compress_done_i,
   input logic compress_compare_failed_i,
@@ -178,6 +182,7 @@ module abr_ctrl
   // the masked-Keccak Trivium state seeds. All fields are carved from
   // currently-unused upper SHAKE-squeeze bits and are mutually disjoint.
   output abr_lfsr_seed_t lfsr_seed_o,
+  output abr_mask_prng_seed_t mask_prng_seed_o,
 
   //Memory interface export
   abr_sram_if.req sk_bank0_mem_if,
@@ -510,6 +515,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic signature_valid, set_signature_valid, clear_signature_valid;
   logic verify_valid, set_verify_valid, clear_verify_valid;
   logic decaps_valid, set_decaps_valid, clear_decaps_valid;
+  logic mlkem_ct_accept;
   logic encaps_input_check_failure;
   logic decaps_input_check_failure;
 
@@ -1412,6 +1418,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_ff @(posedge clk or negedge rst_b) begin
     if (!rst_b) begin
       lfsr_seed_o <= '0;
+      mask_prng_seed_o <= '0;
       lfsr_entropy_reg <= '0;
     end
     else if (set_entropy) begin
@@ -1426,6 +1433,7 @@ always_comb kv_mlkem_seed_data_present = '0;
       // Pass 2: Keccak PRNG seeds from a fresh derivation keyed by pass 1.
       if (abr_instr.operand3 == ABR_DEST_LFSR_SEED_REG_ID) begin
           lfsr_seed_o.keccak <= sampler_state_data_i[KECCAK_SEED_LSB +: KECCAK_SEED_W];
+          mask_prng_seed_o   <= sampler_state_data_i[MASK_PRNG_SEED_LSB +: MASK_PRNG_SEED_W];
       end
     end
   end
@@ -1482,9 +1490,17 @@ always_comb kv_mlkem_seed_data_present = '0;
       verify_valid <= set_verify_valid ? 1 :
                       clear_verify_valid ? 0 :
                       verify_valid;
-      decaps_valid <= set_decaps_valid ? 1 :
-                      clear_decaps_valid ? 0 :
-                      decaps_valid;
+      // With masking, the decaps starts invalid and only the masked ciphertext
+      // comparison can validate it (a missing result means implicit rejection).
+      if (MASKING_EN)
+        decaps_valid <= set_decaps_valid ? 0 :
+                        clear_decaps_valid ? 0 :
+                        mlkem_ct_accept ? 1 :
+                        decaps_valid;
+      else
+        decaps_valid <= set_decaps_valid ? 1 :
+                        clear_decaps_valid ? 0 :
+                        decaps_valid;
       mldsa_keygen_process <= mldsa_process_done ? '0 : mldsa_keygen_process | mldsa_keygen_process_nxt;
       mldsa_signing_process <= mldsa_process_done ? '0 : mldsa_signing_process | mldsa_signing_process_nxt;
       mldsa_verifying_process <= mldsa_process_done ? '0 : mldsa_verifying_process | mldsa_verifying_process_nxt;
@@ -1547,9 +1563,13 @@ always_comb kv_mlkem_seed_data_present = '0;
       mldsa_verify_pass_reg <= mldsa_verify_res_match;
   end
 
-  //Clear decaps valid if the compare of c fails
+  //Clear decaps valid if the compare of c fails. During the masked comparison the
+  //compress engine sees no c' data, so its compare result is not used.
   always_comb clear_decaps_valid = mlkem_decaps_process & abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS) &
-                                   compress_compare_mode_o & compress_compare_failed_i;
+                                   compress_compare_mode_o & compress_compare_failed_i & ~mlkem_ct_check_o;
+  //The masked comparison result is recombined here, into the 1-bit decaps validity.
+  always_comb mlkem_ct_accept = MASKING_EN & mlkem_decaps_process & mlkem_ct_result_valid_i &
+                                (mlkem_ct_eq_s0_i ^ mlkem_ct_eq_s1_i);
 
   always_comb encaps_input_check_failure = mlkem_encaps_process & abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS) & compress_compare_mode_o & compress_compare_failed_i;
   always_comb decaps_input_check_failure = mlkem_decaps_process & sampler_state_dv_i & (abr_instr.operand3 == MLKEM_DEST_TR_REG_ID) & (sampler_state_data_i[255:0] != abr_scratch_reg.mlkem_enc.tr);
@@ -1806,6 +1826,11 @@ end
   always_comb compress_num_poly_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS)) ? abr_instr.imm[10:8] : '0;
   always_comb compress_compare_mode_o = abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS) & 
                                         ((abr_instr.imm[4] & mlkem_encaps_process) | (abr_instr.imm[5] & mlkem_decaps_process)); 
+  // Decaps ciphertext comparison (c == c') on shared u', v': drives the masked
+  // comparison in abr_top. The shares are fetched through the recombine read path.
+  always_comb mlkem_ct_check_o = MASKING_EN & abr_instr.opcode.recombine_en & abr_instr.opcode.aux_en &
+                                 (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS) &
+                                 abr_instr.imm[5] & mlkem_decaps_process;
   always_comb decompress_mode_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_DECOMPRESS)) ? abr_instr.imm[1:0] : '0;
   always_comb decompress_num_poly_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_DECOMPRESS)) ? abr_instr.imm[10:8] : '0;
   
@@ -2308,12 +2333,17 @@ always_comb zeroize_mem_o.addr = zeroize_mem_addr;
     (abr_instr.operand3 == ABR_DEST_ENTROPY_REG_ID) |=>
       lfsr_entropy_reg == $past(sampler_state_data_i[511:0]) &&
       lfsr_seed_o.ntt == $past(sampler_state_data_i[767:512]) &&
-      $stable(lfsr_seed_o.keccak), clk, !rst_b)
+      $stable({mask_prng_seed_o, lfsr_seed_o.keccak}), clk, !rst_b)
   `ABR_ASSERT(LfsrKeccakCapture_A,
     sampler_state_dv_i && !set_entropy &&
     (abr_instr.operand3 == ABR_DEST_LFSR_SEED_REG_ID) |=>
       lfsr_seed_o.keccak == $past(sampler_state_data_i[863:0]) &&
+      mask_prng_seed_o.key == $past(sampler_state_data_i[943:864]) &&
+      mask_prng_seed_o.iv == $past(sampler_state_data_i[1023:944]) &&
       $stable(lfsr_seed_o.ntt), clk, !rst_b)
+  // The PRNG key/IV must stay inside the SHAKE256 rate of pass 2.
+  `ABR_ASSERT(MaskPrngSeedInRate_A,
+    MASK_PRNG_SEED_LSB + MASK_PRNG_SEED_W <= SHAKE256_RATE_W, clk, !rst_b)
 
 `ifdef ABR_ASSERT_ON
 `ifndef SYNTHESIS
