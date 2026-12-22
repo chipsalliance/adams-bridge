@@ -132,3 +132,68 @@ module abr_prim_tech_name_flop #(
 
 endmodule : abr_prim_tech_name_flop
 ```
+
+# ML-KEM Decapsulation Masking
+
+When `MASKING_EN = 1`, ML-KEM decapsulation uses the first-order, two-share
+masking gadgets in [`src/mlkem_masking`](../src/mlkem_masking/README.md) for
+the message decode, the masked `Decompress_1` of the message and CBD sampling
+in re-encryption, the ciphertext comparison and the final key selection.
+
+`MASKING_EN = 1` with `SHA3_MASKING_EN = 0` is a supported configuration. The
+Keccak is then unmasked: the two shares of the decoded message are XORed at the
+input of `G`, so `G`, the re-encryption PRF and `J(z || c)` process unmasked
+data, including the message, `K'` and the re-encryption randomness. The
+secret-key arithmetic stays masked, but decapsulation as a whole is not
+first-order protected in this configuration.
+
+## Synthesis Requirements
+
+The DOM AND gates in the equality accumulator and the key selector use the
+`abr_prim_*` wrappers described above, but most share registers of these
+gadgets are ordinary inferred flops. A `size_only` constraint on the
+`u__size_only__` cells therefore does not protect them on its own. Integrators shall configure synthesis so that, for every module named
+`abr_mlkem_mask*` or `abr_mlkem_masked_*` and for the masked-mu and CBD logic
+in `abr_sampler_top`:
+
+*   every register is preserved: no retiming, no register merging or
+    duplication, and no moving of logic across register boundaries;
+*   logic that combines the two shares of the same value is not restructured,
+    and the two shares are not merged into a common cone before a register;
+*   the randomness inputs stay connected to the mask PRNG output (no constant
+    propagation or sharing of random bits between gadgets beyond what the RTL
+    specifies).
+
+The gadgets rely on the mask PRNG (`abr_mlkem_mask_prng`) delivering 384 fresh
+bits every cycle; synthesis must not alter it or its connections.
+
+## Masking Seed Chain
+
+The masking seeds form a chain over all operations since reset:
+
+*   Every ML-KEM operation and every ML-DSA key generation or signing
+    operation XORs the `ABR_ENTROPY` registers into the 512-bit entropy pool
+    `lfsr_entropy_reg`.
+*   A SHAKE256 pass over the pool and the free-running `counter_reg` replaces
+    the pool and supplies the NTT LFSR seeds. A second SHAKE256 pass over the
+    refreshed pool and the counter supplies the Keccak PRNG seeds and the mask
+    PRNG key and IV. See
+    [Dual-NTT execution](AdamsBridge_MLDSA.md#dual-ntt-execution).
+
+Each seed therefore depends on every `ABR_ENTROPY` value written since reset,
+for example by ROM and then by runtime firmware. Predicting the masks of an
+operation requires all of that entropy, not only the most recent value. To
+keep the chain, the following `abr_ctrl` registers are cleared only by
+`rst_b`. Zeroize (`MLDSA_CTRL.ZEROIZE`, `MLKEM_CTRL.ZEROIZE` or
+`debugUnlock_or_scan_mode_switch`) does not clear them:
+
+*   `lfsr_entropy_reg`, the entropy pool;
+*   `lfsr_seed_o`, the NTT LFSR and Keccak PRNG seeds;
+*   `mask_prng_seed_o`, the key and IV of the mask PRNG;
+*   `counter_reg`, the free-running counter.
+
+These registers hold no key material. The mask PRNG state and output are
+cleared by zeroize. Firmware should write fresh entropy to `ABR_ENTROPY` before
+every operation, as in the programming sequences, so that each operation adds
+new entropy to the chain. Integrators who require this state to be cleared on
+debug unlock or on a scan-mode switch must assert `rst_b` for those events.

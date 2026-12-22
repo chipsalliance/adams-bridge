@@ -139,6 +139,7 @@ module abr_top
   logic [1:0][ABR_MEM_DATA_WIDTH-1:0] recombine_data;
   logic                          recombine_en;
   logic [SRAM_LATENCY:0]         recombine_en_pipe;
+  logic [SRAM_LATENCY:0]         share_tap_pipe;       // decaps c == c' or m' decode pass: no recombination for compress
   logic                          recombine_mode;       // 0 = MLDSA, 1 = MLKEM (stable for entire op)
   mem_if_t [ABR_NUM_NTT-1:0] ntt_mem_wr_req;
   logic [ABR_NUM_NTT-1:0][2:0][ABR_MEM_ADDR_WIDTH-1:0] ntt_mem_wr_req_mux;
@@ -242,8 +243,8 @@ module abr_top
   logic decompress_done;
   decompress_mode_t decompress_mode;
   logic [2:0] decompress_num_poly;
-  mem_if_t decompress_mem_wr_req;
-  logic [ABR_NUM_NTT-1:0][ABR_MEM_DATA_WIDTH-1:0] decompress_mem_wr_data;
+  mem_if_t decompress_mem_wr_req, decompress_mem_wr_req_raw;
+  logic [ABR_NUM_NTT-1:0][ABR_MEM_DATA_WIDTH-1:0] decompress_mem_wr_data, decompress_mem_wr_data_raw;
   logic decompress_api_rd_en;
   logic [ABR_MEM_ADDR_WIDTH-1:0] decompress_api_rd_addr;
   logic [1:0][ABR_REG_WIDTH-1:0] decompress_api_rd_data;
@@ -283,6 +284,7 @@ module abr_top
 
   logic lfsr_enable;
   abr_lfsr_seed_t lfsr_seed;
+  abr_mask_prng_seed_t mask_prng_seed;
   logic [NTT_NUM_RAND_STREAMS-1:0][NTT_RAND_W-1:0] rand_bits;
 
   // Dedicated masked-Keccak randomness (independent of the NTT masking LFSRs
@@ -376,10 +378,54 @@ module abr_top
   abr_sram_be_if #(.ADDR_W(SIG_Z_MEM_ADDR_W), .DATA_W(SIG_Z_MEM_DATA_W)) sig_z_mem_if();
   abr_sram_be_if #(.ADDR_W(PK_MEM_ADDR_W), .DATA_W(PK_MEM_DATA_W)) pk_mem_if();
 
+  // Arithmetic-share splitter masks come from the masking PRNG (gen_mask_prng);
+  // the NTT LFSR streams keep only the shuffling indices.
+  localparam int MASK_PRNG_W = 384;
+  logic [MASK_PRNG_W-1:0] mask_prng_rand;
+  logic mask_prng_ready;
   logic [1:0][ABR_MEM_DATA_WIDTH-1:0] splitter_rand;
+  // Masked ciphertext comparison (decaps c == c'), see g_ct_check. Its interval
+  // lanes are shared with the masked message decode (IVAL_RAND_W, word [235:0]);
+  // its accumulator uses the CT_EQ_RAND_W bits above them.
+  localparam int IVAL_RAND_W = COEFF_PER_CLK*(5*MLKEM_Q_WIDTH-1);
+  localparam int CT_EQ_RAND_W = COEFF_PER_CLK + (2*COEFF_PER_CLK-1);
+  localparam int CT_RAND_W = IVAL_RAND_W + CT_EQ_RAND_W;
+  logic mlkem_ct_check;
+  logic ct_busy, ct_result_valid, ct_eq_s0, ct_eq_s1;
+  // Masked message decode (decaps m'), see g_ct_check.
+  localparam int DEC_WI_W   = $clog2(MLKEM_N/ABR_REG_WIDTH);
+  logic mlkem_decode;
+  logic dec_busy, dec_wr_en, dec_done;
+  logic [DEC_WI_W-1:0] dec_wr_idx;
+  logic [ABR_REG_WIDTH-1:0] dec_wr_s0, dec_wr_s1;
+  // Compress interface as seen by abr_ctrl (the decode pass substitutes its writes and done).
+  logic ctrl_compress_done;
+  logic [1:0] ctrl_compress_api_rw_en;
+  logic [ABR_MEM_ADDR_WIDTH-1:0] ctrl_compress_api_rw_addr;
+  logic [ABR_REG_WIDTH-1:0] ctrl_compress_api_wr_data;
+  // Share-wise m' consumers: share 1 of m' (register), G input select, masked mu.
+  localparam int MU_RAND_W = COEFF_PER_CLK*24;
+  logic mlkem_msg_s1_rd, mlkem_mu, mlkem_mu_s1_en;
+  logic [1:0] mlkem_msg_s1_sel;
+  logic [MLKEM_N-1:0] msg_s1_q;
+  logic [MsgWidth-1:0] msg_s1_word;
+  // Shared G output (K', r): share 1 from the sampler to the controller, and
+  // share 1 of r back into the PRF Keccak input.
+  logic [511:0] sampler_state_s1;
+  logic mlkem_kr_shared;
+  logic [MsgWidth-1:0] mlkem_r_s1_data;
+  logic mu_wr_en, mu_done;
+  logic [ABR_MEM_ADDR_WIDTH-1:0] mu_wr_addr;
+  logic [ABR_MEM_DATA_WIDTH-1:0] mu_wr_s0, mu_wr_s1;
+  // The masked mu converts on masked CBD lane 0 (message mode) whenever that
+  // bank exists (abr_sampler_top MaskedCbd = SHA3 masking with two NTT shares).
+  localparam bit MU_ON_CBD = MASKING_EN && SHA3_MASKING_EN;
+  logic                                 mu_lane_mode, mu_lane_valid;
+  logic [COEFF_PER_CLK-1:0]             mu_lane_b_s0, mu_lane_b_s1;
+  logic [COEFF_PER_CLK*MLKEM_Q_WIDTH-1:0] mu_lane_s0, mu_lane_s1;
+  logic ctrl_decompress_done;
   logic [ABR_NUM_NTT-1:0][5:0] shuffling_rand;
   for (genvar gi = 0; gi < NTT_NUM_RAND_STREAMS; gi++) begin : gen_rand_assign
-    assign splitter_rand[gi]  = rand_bits[gi][ABR_MEM_DATA_WIDTH-1:0];
     if (gi < ABR_NUM_NTT) begin : gen_shuffle
       assign shuffling_rand[gi] = rand_bits[gi][ABR_MEM_DATA_WIDTH+5:ABR_MEM_DATA_WIDTH];
     end
@@ -492,6 +538,9 @@ abr_ctrl_inst
 
   .sampler_state_dv_i(sampler_state_dv),
   .sampler_state_data_i(sampler_state_data),
+  .sampler_state_s1_i(sampler_state_s1),
+  .mlkem_kr_shared_o(mlkem_kr_shared),
+  .mlkem_r_s1_data_o(mlkem_r_s1_data),
   .sampler_busy_i(sampler_busy),
 
   //ntt interface — single command set from controller
@@ -575,18 +624,28 @@ abr_ctrl_inst
   .compress_mode_o(compress_mode),
   .compress_num_poly_o(compress_num_poly),
   .compress_compare_mode_o(compress_compare_mode),
-  .compress_done_i(compress_done),
+  .mlkem_ct_check_o(mlkem_ct_check),
+  .mlkem_ct_result_valid_i(ct_result_valid),
+  .mlkem_ct_eq_s0_i(ct_eq_s0),
+  .mlkem_ct_eq_s1_i(ct_eq_s1),
+  .mlkem_ksel_rand_i(mask_prng_rand[255:0]),
+  .mlkem_decode_o(mlkem_decode),
+  .mlkem_msg_s1_rd_o(mlkem_msg_s1_rd),
+  .mlkem_msg_s1_sel_o(mlkem_msg_s1_sel),
+  .mlkem_mu_o(mlkem_mu),
+  .mlkem_mu_s1_en_o(mlkem_mu_s1_en),
+  .compress_done_i(ctrl_compress_done),
   .compress_compare_failed_i(compress_compare_failed),
-  .compress_api_rw_en_i(compress_api_rw_en),
-  .compress_api_rw_addr_i(compress_api_rw_addr),
-  .compress_api_wr_data_i(compress_api_wr_data),
+  .compress_api_rw_en_i(ctrl_compress_api_rw_en),
+  .compress_api_rw_addr_i(ctrl_compress_api_rw_addr),
+  .compress_api_wr_data_i(ctrl_compress_api_wr_data),
   .compress_api_rd_data_o(compress_api_rd_data),
   .compress_api_rd_data_valid_o(compress_api_rd_data_valid),
 
   .decompress_enable_o(decompress_enable),
   .decompress_mode_o(decompress_mode),
   .decompress_num_poly_o(decompress_num_poly),
-  .decompress_done_i(decompress_done),
+  .decompress_done_i(ctrl_decompress_done),
   .decompress_api_rd_en_i(decompress_api_rd_en),
   .decompress_api_rd_addr_i(decompress_api_rd_addr),
   .decompress_api_rd_data_o(decompress_api_rd_data),
@@ -594,6 +653,7 @@ abr_ctrl_inst
 
   .lfsr_enable_o(lfsr_enable),
   .lfsr_seed_o(lfsr_seed),
+  .mask_prng_seed_o(mask_prng_seed),
 
   .busy_o(busy_o),
   .zeroize_mem_o(zeroize_mem),
@@ -635,10 +695,25 @@ generate
       .out_o(msg_masked)
     );
 
+    // Decaps m': msg_plain is share 0 from the message memory and msg_s1_word
+    // share 1. PRF(r, i): msg_plain is share 0 of r and mlkem_r_s1_data share 1.
+    // The two share-1 sources are never active together and are zero for every
+    // other message; both shares are refreshed with the mask.
+    logic [MsgWidth-1:0] msg_s1_in, msg_s1_masked;
+    assign msg_s1_in = msg_s1_word ^ mlkem_r_s1_data;
+    abr_prim_xor2 #(
+      .Width(MsgWidth)
+    ) msg_s1_xor (
+      .in0_i(msg_s1_in),
+      .in1_i(keccak_msg_mask),
+      .out_o(msg_s1_masked)
+    );
+
     assign msg_data_i[0] = sha3_masked ? msg_masked : msg_plain;
-    assign msg_data_i[1] = sha3_masked ? keccak_msg_mask : '0;
+    assign msg_data_i[1] = sha3_masked ? msg_s1_masked : '0;
   end else begin : decomp_no_mask_gen
-    assign msg_data_i[0] = decomp_msg_valid ? decomp_msg_data : msg_data;
+    // Unmasked Keccak: the shares of a decaps m' (and of r) are combined here.
+    assign msg_data_i[0] = (decomp_msg_valid ? decomp_msg_data : msg_data) ^ msg_s1_word ^ mlkem_r_s1_data;
   end
 endgenerate
 
@@ -679,6 +754,13 @@ sampler_top_inst
 
   .split_en_i(split_en),
   .rand_i(splitter_rand[0]),
+  .cbd_rand_i(mask_prng_rand),
+  .mu_mode_i(mu_lane_mode),
+  .mu_valid_i(mu_lane_valid),
+  .mu_b_s0_i(mu_lane_b_s0),
+  .mu_b_s1_i(mu_lane_b_s1),
+  .mu_s0_o(mu_lane_s0),
+  .mu_s1_o(mu_lane_s1),
 
   // Dedicated masked-Keccak randomness (DOM multipliers). The sequencer always
   // seeds the Trivium PRNGs before issuing a masked SHA3 op, and the registered
@@ -689,7 +771,9 @@ sampler_top_inst
   .keccak_rand_aux_i(keccak_aux_rand),
 
   .sampler_state_dv_o(sampler_state_dv),
-  .sampler_state_data_o(sampler_state_data)
+  .sampler_state_data_o(sampler_state_data),
+  .state_shared_i(mlkem_kr_shared),
+  .sampler_state_s1_o(sampler_state_s1)
 );
 
 generate if (MASKING_EN) begin : sampler_ntt_dv_mirror
@@ -1170,8 +1254,8 @@ decompress_top_inst
   .decompress_enable(decompress_enable),
   .decompress_done(decompress_done),
 
-  .mem_wr_req(decompress_mem_wr_req),
-  .mem_wr_data(decompress_mem_wr_data),
+  .mem_wr_req(decompress_mem_wr_req_raw),
+  .mem_wr_data(decompress_mem_wr_data_raw),
 
   .split_en_i(split_en),
   .rand_i(splitter_rand[0]),
@@ -1205,6 +1289,141 @@ for (genvar gi = 0; gi < NTT_NUM_LFSR; gi++) begin : gen_lfsr
              [(gi % NTT_LFSRS_PER_STREAM)*NTT_LFSR_W +: NTT_LFSR_W] ==
     $past(lfsr_seed.ntt[gi]), clk, !rst_b)
 end
+
+// Masking PRNG for the arithmetic-share splitters (sampler, skdecode,
+// decompress): Trivium unrolled MASK_PRNG_W steps per cycle, so every cycle
+// delivers MASK_PRNG_W fresh keystream bits. Re-seeded together with the
+// LFSRs on every ABR_UOP_LFSR; key/IV from LFSR-seed pass 2.
+// Slices: [95:0] -> sampler, decompress and skdecode share a;
+//         [191:96] -> skdecode share b;
+//         [383:0] -> masked CBD bank in the sampler (exclusive with all splitters);
+//         low bits -> masked ciphertext comparison and message decode (exclusive).
+generate
+  if (MASKING_EN) begin : gen_mask_prng
+    abr_mlkem_mask_prng #(
+      .OUT_W(MASK_PRNG_W),
+      .OUT_REG(1'b1)
+    ) mask_prng_inst (
+      .clk_i(clk),
+      .rst_b(rst_b),
+      .zeroize_i(zeroize_reg),
+      .seed_en_i(lfsr_enable),
+      .key_i(mask_prng_seed.key),
+      .iv_i(mask_prng_seed.iv),
+      .rand_o(mask_prng_rand),
+      .ready_o(mask_prng_ready)
+    );
+    assign splitter_rand[0] = mask_prng_rand[0 +: ABR_MEM_DATA_WIDTH];
+    assign splitter_rand[1] = mask_prng_rand[ABR_MEM_DATA_WIDTH +: ABR_MEM_DATA_WIDTH];
+    if (MASK_PRNG_W != abr_sampler_pkg::CBD_MASK_RAND_W) begin : gen_cbd_rand_w_check
+      $error("MASK_PRNG_W must equal CBD_MASK_RAND_W");
+    end
+
+`ifndef SYNTHESIS
+    // A splitter consumes the PRNG word of the cycle before its data (registered
+    // mask), so the PRNG must be ready in both cycles. Consumers of slice [95:0]
+    // must not overlap, or two secrets would share one mask.
+    logic split_a_sampler, split_a_decomp, split_a_skdec, split_b_skdec;
+    assign split_a_sampler = sampler_top_inst.u_splitter.en_i;
+    assign split_a_decomp  = decompress_top_inst.u_splitter.en_i;
+    assign split_a_skdec   = skdecode_inst.u_splitter_a.en_i;
+    assign split_b_skdec   = skdecode_inst.u_splitter_b.en_i;
+    `ABR_ASSERT(MaskPrngReadyOnSplit_A,
+      (split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec) |->
+        mask_prng_ready && $past(mask_prng_ready), clk, !rst_b || zeroize_reg)
+    `ABR_ASSERT(MaskPrngSliceExclusive_A,
+      $onehot0({split_a_sampler, split_a_decomp, split_a_skdec}), clk, !rst_b)
+    // The masked CBD bank uses the whole word in the cycles it is enabled; a
+    // splitter uses the word of the cycle before en_i. No overlap either way.
+    logic cbd_bank_on, cbd_bank_in_valid;
+    assign cbd_bank_on       = sampler_top_inst.cbd_masked_q;
+    assign cbd_bank_in_valid = sampler_top_inst.cbd_m_in_valid;
+    `ABR_ASSERT(MaskPrngCbdExclusive_A,
+      (cbd_bank_on || $past(cbd_bank_on)) |->
+        !(split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec), clk, !rst_b)
+    // A CBD conversion at t uses r = modq(word(t-1)): the bank was enabled and
+    // the PRNG ready in that cycle.
+    `ABR_ASSERT(MaskPrngReadyOnCbd_A,
+      cbd_bank_in_valid |-> $past(cbd_bank_on) && $past(mask_prng_ready), clk, !rst_b || zeroize_reg)
+    `ABR_COVER(MaskPrngCbdUse_C, cbd_bank_in_valid, clk, !rst_b)
+    // The masked ciphertext comparison uses the word of every cycle it is busy
+    // (rand_i is gated off otherwise). No splitter or CBD conversion may draw on
+    // a word it uses, and the PRNG must be running throughout.
+    `ABR_ASSERT(MaskPrngCtExclusive_A,
+      (ct_busy || $past(ct_busy)) |->
+        !(split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec | cbd_bank_on), clk, !rst_b)
+    `ABR_ASSERT(MaskPrngReadyOnCt_A, ct_busy |-> mask_prng_ready, clk, !rst_b || zeroize_reg)
+    `ABR_COVER(MaskPrngCtUse_C, ct_busy, clk, !rst_b)
+    // Same for the masked message decode.
+    `ABR_ASSERT(MaskPrngDecExclusive_A,
+      (dec_busy || $past(dec_busy)) |->
+        !(split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec | cbd_bank_on), clk, !rst_b)
+    `ABR_ASSERT(MaskPrngReadyOnDec_A, dec_busy |-> mask_prng_ready, clk, !rst_b || zeroize_reg)
+    `ABR_COVER(MaskPrngDecUse_C, dec_busy, clk, !rst_b)
+    // Same for the masked mu: the rand_modq of masked CBD lane 0 (or the mu's
+    // own one without the CBD bank) registers word [95:0] of every cycle the
+    // mu pass is active (gated off otherwise).
+    logic mu_rand_on;
+    assign mu_rand_on = g_msg_shares.mu_inst.mode_i;
+    `ABR_ASSERT(MaskPrngMuExclusive_A,
+      (mu_rand_on || $past(mu_rand_on)) |->
+        !(split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec | cbd_bank_on | ct_busy | dec_busy),
+      clk, !rst_b)
+    `ABR_ASSERT(MaskPrngReadyOnMu_A, mu_rand_on |-> mask_prng_ready, clk, !rst_b || zeroize_reg)
+    `ABR_COVER(MaskPrngMuUse_C, mu_rand_on, clk, !rst_b)
+    // Same for the masked key selection: its DOM AND uses the word [255:0] of
+    // the J-write cycle only (z_i is gated off otherwise).
+    logic ksel_rand_on;
+    assign ksel_rand_on = abr_ctrl_inst.ksel_go;
+    `ABR_ASSERT(MaskPrngKselExclusive_A,
+      (ksel_rand_on || $past(ksel_rand_on)) |->
+        !(split_a_sampler | split_a_decomp | split_a_skdec | split_b_skdec | cbd_bank_on | ct_busy | dec_busy | mu_rand_on),
+      clk, !rst_b)
+    `ABR_ASSERT(MaskPrngReadyOnKsel_A, ksel_rand_on |-> mask_prng_ready, clk, !rst_b || zeroize_reg)
+    `ABR_COVER(MaskPrngKselUse_C, ksel_rand_on, clk, !rst_b)
+    // Health checks on the delivered words (false-fire probability <= 2^-91):
+    // the word changes every cycle, and the four 24-bit slots of slice [95:0]
+    // are never all a one-bit shift of the previous word's slots.
+    function automatic logic slots_shifted(input logic [ABR_MEM_DATA_WIDTH-1:0] cur,
+                                           input logic [ABR_MEM_DATA_WIDTH-1:0] prev);
+      logic up, down;
+      up = 1'b1; down = 1'b1;
+      for (int k = 0; k < abr_params_pkg::COEFF_PER_CLK; k++) begin
+        up   &= (cur[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1]);
+        down &= (cur[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1]);
+      end
+      return up | down;
+    endfunction
+    `ABR_ASSERT(MaskPrngFresh_A,
+      mask_prng_ready && $past(mask_prng_ready) |->
+        mask_prng_rand != $past(mask_prng_rand), clk, !rst_b || zeroize_reg)
+    `ABR_ASSERT(MaskPrngNoShift_A,
+      mask_prng_ready && $past(mask_prng_ready) |->
+        !slots_shifted(splitter_rand[0], $past(splitter_rand[0])), clk, !rst_b || zeroize_reg)
+    function automatic logic word_shifted(input logic [MASK_PRNG_W-1:0] cur,
+                                          input logic [MASK_PRNG_W-1:0] prev);
+      logic up, down;
+      up = 1'b1; down = 1'b1;
+      for (int k = 0; k < MASK_PRNG_W/abr_params_pkg::REG_SIZE; k++) begin
+        up   &= (cur[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1]);
+        down &= (cur[k*abr_params_pkg::REG_SIZE +: abr_params_pkg::REG_SIZE-1] ==
+                 prev[k*abr_params_pkg::REG_SIZE+1 +: abr_params_pkg::REG_SIZE-1]);
+      end
+      return up | down;
+    endfunction
+    `ABR_ASSERT(MaskPrngWordNoShift_A,
+      mask_prng_ready && $past(mask_prng_ready) |->
+        !word_shifted(mask_prng_rand, $past(mask_prng_rand)), clk, !rst_b || zeroize_reg)
+`endif
+  end else begin : gen_no_mask_prng
+    assign mask_prng_rand   = '0;
+    assign mask_prng_ready  = 1'b0;
+    assign splitter_rand    = '0;
+  end
+endgenerate
 
 // Dedicated masked-Keccak randomness. Only instantiated when the masked Keccak
 // core exists (SHA3_MASKING_EN). KECCAK_PRNG_NUM free-running Trivium stream
@@ -1659,6 +1878,11 @@ always_comb begin
     compress_mem_rd_data  = recombine_data[0] | recombine_data[1];
     decomp_mem_rd_data[0] = recombine_data[0] | recombine_data[1];
   end
+  // The decaps ciphertext comparison and message decode are done on the shares
+  // (g_ct_check); the compress engine only sequences the pass and gets no data.
+  if (MASKING_EN && share_tap_pipe[SRAM_LATENCY]) begin
+    compress_mem_rd_data = '0;
+  end
 end
 
 //======================================================================
@@ -1668,16 +1892,21 @@ end
 //======================================================================
 
 assign recombine_en_pipe[0] = recombine_en;
+assign share_tap_pipe[0]    = MASKING_EN & (mlkem_ct_check | mlkem_decode);
 
 generate
   for (genvar g_stage = 1; g_stage <= SRAM_LATENCY; g_stage++) begin : recombine_en_pipe_gen
     always_ff @(posedge clk or negedge rst_b) begin
-      if (!rst_b)
+      if (!rst_b) begin
         recombine_en_pipe[g_stage] <= 1'b0;
-      else if (zeroize_reg)
+        share_tap_pipe[g_stage]    <= 1'b0;
+      end else if (zeroize_reg) begin
         recombine_en_pipe[g_stage] <= 1'b0;
-      else
+        share_tap_pipe[g_stage]    <= 1'b0;
+      end else begin
         recombine_en_pipe[g_stage] <= recombine_en_pipe[g_stage-1];
+        share_tap_pipe[g_stage]    <= share_tap_pipe[g_stage-1];
+      end
     end
   end
 endgenerate
@@ -1686,6 +1915,8 @@ endgenerate
 // (abr_ctrl operand1→pw_base_addr_b swap). Single-port consumers fire on one
 // bank/cycle; the inactive bank sees share0=share1=0 → recombine=0, harmless.
 // SIGENCODE_R/SKENCODE_R/PWR2RND_R fire both banks concurrently (port↔bank fixed).
+// COMPRESS_R reads of the decaps ciphertext comparison and message decode are
+// excluded (share_tap_pipe).
 always_comb begin
   for (int unsigned bank = 0; bank < 2; bank++) begin
     recombine_share0[bank] = '0;
@@ -1700,7 +1931,7 @@ always_comb begin
                    (pwo_b_mem_re0_bank[SRAM_LATENCY][0][bank] |
                     normcheck_mem_re0_bank[SRAM_LATENCY][bank] |
                     sigencode_mem_re0_bank[SRAM_LATENCY][bank] |
-                    compress_mem_re0_bank[SRAM_LATENCY][bank]  |
+                    (compress_mem_re0_bank[SRAM_LATENCY][bank] & ~share_tap_pipe[SRAM_LATENCY]) |
                     skencode_mem_re0_bank[SRAM_LATENCY][bank]  |
                     decomp_mem_re0_bank[SRAM_LATENCY][0][bank] |
                     pwr2rnd_mem_re0_bank[SRAM_LATENCY][bank]);
@@ -1716,7 +1947,7 @@ always_comb begin
     other_src_sel = recombine_en_pipe[SRAM_LATENCY] &
                     (pwo_b_mem_re[SRAM_LATENCY][0][i] |
                      normcheck_mem_re[SRAM_LATENCY][i] |
-                     compress_mem_re[SRAM_LATENCY][i] |
+                     (compress_mem_re[SRAM_LATENCY][i] & ~share_tap_pipe[SRAM_LATENCY]) |
                      decomp_mem_re[SRAM_LATENCY][0][i]);
     for (int unsigned bank = 0; bank < 2; bank++) begin
       recombine_share0[bank] |= ({ABR_MEM_DATA_WIDTH{other_src_sel}} & abr_mem_rdata[0][i]);
@@ -1767,6 +1998,671 @@ end
 
 //Read data valids
 always_comb compress_mem_rd_data_valid = (|compress_mem_re[SRAM_LATENCY]) || (|compress_mem_re0_bank[SRAM_LATENCY]);
+
+//======================================================================
+// Masked ciphertext comparison for ML-KEM decapsulation. During the decaps
+// COMPRESS_R compare passes (u', v'), the two shares of every beat are tapped
+// separately from the regular and masked memories (same read enables as the
+// compress consumer) and compared, share-wise, against the public ciphertext
+// words the compress engine reads from the API memory. The compress engine
+// gets no c' data in these passes (its compare result is unused), and the
+// Boolean-shared result is never recombined: it selects K in the abr_ctrl
+// masked key selection (gen_ksel).
+//======================================================================
+generate if (MASKING_EN) begin : g_ct_check
+  logic [ABR_MEM_DATA_WIDTH-1:0] ct_share0, ct_share1;
+  always_comb begin
+    ct_share0 = '0;
+    ct_share1 = '0;
+    for (int unsigned bank = 0; bank < 2; bank++) begin
+      ct_share0 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re0_bank[SRAM_LATENCY][bank]}} & abr_mem_rdata0_bank[0][bank]);
+      ct_share1 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re0_bank[SRAM_LATENCY][bank]}} & abr_mem_rdata0_bank[MASKED_IDX][bank]);
+    end
+    for (int unsigned i = 1; i < 3; i++) begin
+      ct_share0 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re[SRAM_LATENCY][i]}} & abr_mem_rdata[0][i]);
+      ct_share1 |= ({ABR_MEM_DATA_WIDTH{compress_mem_re[SRAM_LATENCY][i]}} & abr_mem_rdata[MASKED_IDX][i]);
+    end
+  end
+
+  if (CT_RAND_W > MASK_PRNG_W) begin : gen_ct_rand_w_check
+    $error("CT_RAND_W exceeds MASK_PRNG_W");
+  end
+
+  // Interval lanes shared by the comparison and the decode (never both busy).
+  logic                                 ct_lane_v, dec_lane_v;
+  logic [COEFF_PER_CLK*MLKEM_Q_WIDTH-1:0] ct_lane_s0, ct_lane_s1, ct_lane_lo, ct_lane_len;
+  logic [COEFF_PER_CLK*MLKEM_Q_WIDTH-1:0] dec_lane_s0, dec_lane_s1;
+  logic [MLKEM_Q_WIDTH-1:0]             dec_lane_lo, dec_lane_len;
+  logic                                 ct_res_v, dec_res_v;
+  logic [COEFF_PER_CLK-1:0]             ct_res_s0, ct_res_s1, dec_res_s0, dec_res_s1;
+
+  abr_mlkem_masked_interval_bank #(
+    .Q     (MLKEM_Q),
+    .QW    (MLKEM_Q_WIDTH),
+    .LANES (COEFF_PER_CLK)
+  ) ival_bank_inst (
+    .clk_i          (clk),
+    .rst_b          (rst_b),
+    .zeroize_i      (zeroize_reg),
+    .ct_busy_i      (ct_busy),
+    .ct_valid_i     (ct_lane_v),
+    .ct_s0_i        (ct_lane_s0),
+    .ct_s1_i        (ct_lane_s1),
+    .ct_lo_i        (ct_lane_lo),
+    .ct_len_i       (ct_lane_len),
+    .ct_valid_o     (ct_res_v),
+    .ct_match_s0_o  (ct_res_s0),
+    .ct_match_s1_o  (ct_res_s1),
+    .dec_busy_i     (dec_busy),
+    .dec_valid_i    (dec_lane_v),
+    .dec_s0_i       (dec_lane_s0),
+    .dec_s1_i       (dec_lane_s1),
+    .dec_lo_i       (dec_lane_lo),
+    .dec_len_i      (dec_lane_len),
+    .dec_valid_o    (dec_res_v),
+    .dec_match_s0_o (dec_res_s0),
+    .dec_match_s1_o (dec_res_s1),
+    .rand_i         (mask_prng_rand[0 +: IVAL_RAND_W])
+  );
+
+  abr_mlkem_masked_ct_check #(
+    .Q          (MLKEM_Q),
+    .QW         (MLKEM_Q_WIDTH),
+    .LANES      (COEFF_PER_CLK),
+    .SLOT_W     (REG_SIZE),
+    .WORD_W     (ABR_REG_WIDTH),
+    .DU         (11),
+    .DV         (5),
+    .MODE_DU    (2'(compress_defines_pkg::compress11)),
+    .MODE_DV    (2'(compress_defines_pkg::compress5)),
+    .EXP_BEATS  ((MLKEM_K + 1) * (MLKEM_N / COEFF_PER_CLK)),
+    .FIFO_DEPTH (8)
+  ) ct_check_inst (
+    .clk_i          (clk),
+    .rst_b          (rst_b),
+    .zeroize_i      (zeroize_reg),
+    .ct_mode_i      (mlkem_ct_check),
+    .cmp_enable_i   (compress_enable),
+    .cmp_done_i     (compress_done),
+    .cmp_mode_i     (compress_mode),
+    .share_valid_i  (compress_mem_rd_data_valid),
+    .share0_i       (ct_share0),
+    .share1_i       (ct_share1),
+    .code_valid_i   (compress_api_rd_data_valid),
+    .code_i         (compress_api_rd_data),
+    .rand_i         (mask_prng_rand[IVAL_RAND_W +: CT_EQ_RAND_W]),
+    .lane_valid_o   (ct_lane_v),
+    .lane_s0_o      (ct_lane_s0),
+    .lane_s1_o      (ct_lane_s1),
+    .lane_lo_o      (ct_lane_lo),
+    .lane_len_o     (ct_lane_len),
+    .lane_valid_i   (ct_res_v),
+    .lane_match_s0_i(ct_res_s0),
+    .lane_match_s1_i(ct_res_s1),
+    .busy_o         (ct_busy),
+    .result_valid_o (ct_result_valid),
+    .eq_s0_o        (ct_eq_s0),
+    .eq_s1_o        (ct_eq_s1)
+  );
+
+  // Masked message decode: the shares of w = w_s0 - w_s1 at SU_BASE are tapped
+  // from the COMPRESS_R pass; m' leaves as per-share message words.
+
+  abr_mlkem_masked_decode #(
+    .Q      (MLKEM_Q),
+    .QW     (MLKEM_Q_WIDTH),
+    .LANES  (COEFF_PER_CLK),
+    .SLOT_W (REG_SIZE),
+    .WORD_W (ABR_REG_WIDTH),
+    .N      (MLKEM_N)
+  ) decode_inst (
+    .clk_i         (clk),
+    .rst_b         (rst_b),
+    .zeroize_i     (zeroize_reg),
+    .dec_mode_i    (mlkem_decode),
+    .cmp_enable_i  (compress_enable),
+    .cmp_done_i    (compress_done),
+    .share_valid_i (compress_mem_rd_data_valid),
+    .share0_i      (ct_share0),
+    .share1_i      (ct_share1),
+    .lane_valid_o  (dec_lane_v),
+    .lane_s0_o     (dec_lane_s0),
+    .lane_s1_o     (dec_lane_s1),
+    .lane_lo_o     (dec_lane_lo),
+    .lane_len_o    (dec_lane_len),
+    .lane_valid_i  (dec_res_v),
+    .lane_match_s0_i(dec_res_s0),
+    .lane_match_s1_i(dec_res_s1),
+    .busy_o        (dec_busy),
+    .wr_en_o       (dec_wr_en),
+    .wr_idx_o      (dec_wr_idx),
+    .wr_s0_o       (dec_wr_s0),
+    .wr_s1_o       (dec_wr_s1),
+    .done_o        (dec_done)
+  );
+
+`ifndef SYNTHESIS
+  // Every decaps message compression is the masked decode.
+  `ABR_ASSERT(MlkemDecObserved_A,
+    compress_enable && (compress_mode == compress_mode_t'(compress_defines_pkg::compress1)) &&
+      abr_ctrl_inst.mlkem_decaps_process |-> mlkem_decode,
+    clk, !rst_b || zeroize_reg)
+  // The masked comparison and the decode never overlap (shared randomness, taps
+  // and interval lanes).
+  `ABR_ASSERT(MlkemCtDecExclusive_A, !(ct_busy && dec_busy), clk, !rst_b || zeroize_reg)
+  // The comparison gets a fresh word (lanes and accumulator) in every busy
+  // cycle (false-fire probability 2^-247 per cycle).
+  logic [CT_RAND_W-1:0] sva_ct_rnd;
+  assign sva_ct_rnd = {ct_check_inst.rnd, ival_bank_inst.rnd};
+  `ABR_ASSERT(MlkemCtRandFresh_A, ct_busy && $past(ct_busy) |-> (sva_ct_rnd != $past(sva_ct_rnd)),
+    clk, !rst_b || zeroize_reg)
+  // m' is complete before it is read (G input, mu).
+  `ABR_ASSERT(MlkemDecBeforeMsgRead_A,
+    (abr_ctrl_inst.sampler_src == MLKEM_MSG_ID) && abr_ctrl_inst.sampler_sk_rd_en[0] |-> !dec_busy,
+    clk, !rst_b || zeroize_reg)
+  `ABR_COVER(MlkemDecDone_C, dec_done, clk, !rst_b)
+  // No unmasked w is formed during the decode instruction (independent of share_tap_pipe).
+  `ABR_ASSERT(MlkemDecNoRecombine_A,
+    mlkem_decode && compress_mem_rd_data_valid |->
+      (recombine_share0 == '0) && (recombine_share1 == '0) && (compress_mem_rd_data == '0),
+    clk, !rst_b || zeroize_reg)
+  // abr_ctrl receives exactly one write per message word, inside the message
+  // region, before the decode completes.
+  localparam int SVA_DEC_NW = MLKEM_N/ABR_REG_WIDTH;
+  logic [SVA_DEC_NW-1:0] sva_dec_wr_mask;
+  logic sva_dec_wr_bad;
+  logic [ABR_MEM_ADDR_WIDTH-1:0] sva_dec_wr_off;
+  assign sva_dec_wr_off = ctrl_compress_api_rw_addr - aux_dest_base_addr;
+  always_ff @(posedge clk or negedge rst_b) begin
+    if (!rst_b) begin
+      sva_dec_wr_mask <= '0;
+      sva_dec_wr_bad  <= 1'b0;
+    end else if (zeroize_reg || (mlkem_decode && compress_enable)) begin
+      sva_dec_wr_mask <= '0;
+      sva_dec_wr_bad  <= 1'b0;
+    end else if (mlkem_decode && ctrl_compress_api_rw_en[0]) begin
+      if ((sva_dec_wr_off < SVA_DEC_NW) && !sva_dec_wr_mask[sva_dec_wr_off]) begin
+        sva_dec_wr_mask[sva_dec_wr_off] <= 1'b1;
+      end else begin
+        sva_dec_wr_bad <= 1'b1;
+      end
+    end
+  end
+  `ABR_ASSERT(MlkemDecWrites_A,
+    mlkem_decode && ctrl_compress_done |-> (sva_dec_wr_mask == '1) && !sva_dec_wr_bad,
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemDecNoRead_A, mlkem_decode |-> !ctrl_compress_api_rw_en[1], clk, !rst_b || zeroize_reg)
+  // Every decaps compare pass is observed by the masked comparison.
+  `ABR_ASSERT(MlkemCtObserved_A,
+    compress_enable && compress_compare_mode && abr_ctrl_inst.mlkem_decaps_process |-> mlkem_ct_check,
+    clk, !rst_b || zeroize_reg)
+  // No unmasked c' or w is formed: during the masked comparison and decode the
+  // recombiners get no shares and the compress engine gets no data.
+  `ABR_ASSERT(MlkemCtNoRecombine_A,
+    share_tap_pipe[SRAM_LATENCY] |-> (recombine_share0 == '0) && (recombine_share1 == '0) && (compress_mem_rd_data == '0),
+    clk, !rst_b || zeroize_reg)
+  // The masked comparison is the only way a decaps becomes valid.
+  logic sva_ct_result_seen;
+  always_ff @(posedge clk or negedge rst_b) begin
+    if (!rst_b) begin
+      sva_ct_result_seen <= 1'b0;
+    end else if (zeroize_reg) begin
+      sva_ct_result_seen <= 1'b0;
+    end else if (mlkem_ct_check && compress_enable && !ct_busy) begin
+      sva_ct_result_seen <= 1'b0;
+    end else if (ct_result_valid) begin
+      sva_ct_result_seen <= 1'b1;
+    end
+  end
+  // No recombined validity bit: decaps_valid is unused with masking.
+  `ABR_ASSERT(MlkemNoAcceptBit_A, !abr_ctrl_inst.decaps_valid, clk, !rst_b)
+  // The result is available before the decaps shared-key write.
+  `ABR_ASSERT(MlkemCtBeforeK_A,
+    sampler_state_dv && (abr_ctrl_inst.abr_instr.operand3 == MLKEM_DEST_K_REG_ID) && abr_ctrl_inst.mlkem_decaps_process |->
+      sva_ct_result_seen && !ct_busy, clk, !rst_b || zeroize_reg)
+  `ABR_COVER(MlkemCtAccept_C, ct_result_valid && (ct_eq_s0 ^ ct_eq_s1), clk, !rst_b)
+  `ABR_COVER(MlkemCtReject_C, ct_result_valid && !(ct_eq_s0 ^ ct_eq_s1), clk, !rst_b)
+`endif
+end else begin : g_no_ct_check
+  assign ct_busy         = 1'b0;
+  assign ct_result_valid = 1'b0;
+  assign ct_eq_s0        = 1'b0;
+  assign ct_eq_s1        = 1'b0;
+  assign dec_busy        = 1'b0;
+  assign dec_wr_en       = 1'b0;
+  assign dec_wr_idx      = '0;
+  assign dec_wr_s0       = '0;
+  assign dec_wr_s1       = '0;
+  assign dec_done        = 1'b0;
+end endgenerate
+
+// During the masked decode pass abr_ctrl sees the decode's message writes and
+// done instead of the compress engine's (which only sequenced the reads).
+// Share 0 of each m' word goes to the message memory, share 1 to msg_s1_q.
+always_comb begin
+  ctrl_compress_done        = compress_done;
+  ctrl_compress_api_rw_en   = compress_api_rw_en;
+  ctrl_compress_api_rw_addr = compress_api_rw_addr;
+  ctrl_compress_api_wr_data = compress_api_wr_data;
+  if (MASKING_EN && mlkem_decode) begin
+    ctrl_compress_done        = dec_done;
+    ctrl_compress_api_rw_en   = {1'b0, dec_wr_en};
+    ctrl_compress_api_rw_addr = aux_dest_base_addr + ABR_MEM_ADDR_WIDTH'(dec_wr_idx);
+    ctrl_compress_api_wr_data = dec_wr_s0;
+  end
+end
+
+// Share-wise consumers of the decaps m' (decode output m' = m'_s0 ^ m'_s1):
+//  - msg_s1_q holds m'_s1 (bit i of dword d at d*32+i); the message memory holds m'_s0.
+//  - G(m' || h): the sampler's message reads return m'_s0 and msg_s1_word adds the
+//    matching 64-bit slice of m'_s1 as the second Keccak share.
+//  - mu = Decompress_1(m'): abr_mlkem_masked_mu converts each bit pair into
+//    arithmetic shares, on masked CBD lane 0 in message mode when the CBD bank
+//    exists (MU_ON_CBD; the bank is idle in the mu pass, MaskedMuNoCbd_A);
+//    it also runs in encaps (m'_s1 = 0), so the masked PWA at
+//    ENCAPS_S+54 always sees a fresh arithmetic sharing of mu.
+// msg_s1_q is cleared on zeroize, at the start of every decode and after mu.
+generate if (MASKING_EN) begin : g_msg_shares
+  always_ff @(posedge clk or negedge rst_b) begin
+    if (!rst_b) begin
+      msg_s1_q <= '0;
+    end else if (zeroize_reg || (mlkem_decode && compress_enable) || (mlkem_mu_s1_en && mu_done)) begin
+      msg_s1_q <= '0;
+    end else if (mlkem_decode && dec_wr_en) begin
+      msg_s1_q[dec_wr_idx*ABR_REG_WIDTH +: ABR_REG_WIDTH] <= dec_wr_s1;
+    end
+  end
+  always_comb msg_s1_word = mlkem_msg_s1_rd ? msg_s1_q[mlkem_msg_s1_sel*MsgWidth +: MsgWidth] : '0;
+
+  abr_mlkem_masked_mu #(
+    .Q      (MLKEM_Q),
+    .QW     (MLKEM_Q_WIDTH),
+    .LANES  (COEFF_PER_CLK),
+    .SLOT_W (REG_SIZE),
+    .N      (MLKEM_N),
+    .ADDR_W (ABR_MEM_ADDR_WIDTH),
+    .RK     (MU_RAND_W/COEFF_PER_CLK),
+    .EXT_B2A(MU_ON_CBD)
+  ) mu_inst (
+    .clk_i     (clk),
+    .rst_b     (rst_b),
+    .zeroize_i (zeroize_reg),
+    .mode_i    (mlkem_mu),
+    .base_i    (aux_dest_base_addr),
+    .wr_en_i   (decompress_mem_wr_req_raw.rd_wr_en == RW_WRITE),
+    .wr_addr_i (decompress_mem_wr_req_raw.addr),
+    .wr_data_i (decompress_mem_wr_data_raw[0]),
+    .done_i    (decompress_done),
+    .m_s1_i    (mlkem_mu_s1_en ? msg_s1_q : '0),
+    .rand_i    (mask_prng_rand[MU_RAND_W-1:0]),
+    .wr_en_o   (mu_wr_en),
+    .wr_addr_o (mu_wr_addr),
+    .wr_s0_o   (mu_wr_s0),
+    .wr_s1_o   (mu_wr_s1),
+    .done_o    (mu_done),
+    .b2a_v_o   (mu_lane_valid),
+    .b2a_x_s0_o(mu_lane_b_s0),
+    .b2a_x_s1_o(mu_lane_b_s1),
+    .b2a_a_s0_i(mu_lane_s0),
+    .b2a_a_s1_i(mu_lane_s1)
+  );
+  assign mu_lane_mode = MU_ON_CBD ? mlkem_mu : 1'b0;
+
+  if (MU_ON_CBD && ((COEFF_PER_CLK != abr_sampler_pkg::CBD_SAMPLE_W) ||
+                    (MU_RAND_W != abr_sampler_pkg::CBD_SAMPLE_W * abr_sampler_pkg::CBD_MASK_RAND_K))) begin : g_mu_lane_check
+    $error("Masked mu on CBD lane 0 needs COEFF_PER_CLK bits and MU_RAND_W rand bits per lane");
+  end
+
+`ifndef SYNTHESIS
+  // With the converters on CBD lane 0: a stand-alone masked mu (own B2A and
+  // rand_modq on the same rand word) as reference. Same inputs, so the write
+  // stream must be bit-identical, and lane 0 returns exactly the mu rows.
+  if (MU_ON_CBD) begin : g_mu_ref
+    logic                          ref_wr_en, ref_done;
+    logic [ABR_MEM_ADDR_WIDTH-1:0] ref_wr_addr;
+    logic [ABR_MEM_DATA_WIDTH-1:0] ref_wr_s0, ref_wr_s1;
+    abr_mlkem_masked_mu #(
+      .Q      (MLKEM_Q),
+      .QW     (MLKEM_Q_WIDTH),
+      .LANES  (COEFF_PER_CLK),
+      .SLOT_W (REG_SIZE),
+      .N      (MLKEM_N),
+      .ADDR_W (ABR_MEM_ADDR_WIDTH),
+      .RK     (MU_RAND_W/COEFF_PER_CLK),
+      .EXT_B2A(1'b0)
+    ) sva_mu_ref (
+      .clk_i     (clk),
+      .rst_b     (rst_b),
+      .zeroize_i (zeroize_reg),
+      .mode_i    (mlkem_mu),
+      .base_i    (aux_dest_base_addr),
+      .wr_en_i   (decompress_mem_wr_req_raw.rd_wr_en == RW_WRITE),
+      .wr_addr_i (decompress_mem_wr_req_raw.addr),
+      .wr_data_i (decompress_mem_wr_data_raw[0]),
+      .done_i    (decompress_done),
+      .m_s1_i    (mlkem_mu_s1_en ? msg_s1_q : '0),
+      .rand_i    (mask_prng_rand[MU_RAND_W-1:0]),
+      .wr_en_o   (ref_wr_en),
+      .wr_addr_o (ref_wr_addr),
+      .wr_s0_o   (ref_wr_s0),
+      .wr_s1_o   (ref_wr_s1),
+      .done_o    (ref_done),
+      .b2a_v_o   (),
+      .b2a_x_s0_o(),
+      .b2a_x_s1_o(),
+      .b2a_a_s0_i('0),
+      .b2a_a_s1_i('0)
+    );
+    `ABR_ASSERT(MlkemMuLaneEquiv_A,
+      (mu_wr_en == ref_wr_en) && (mu_done == ref_done) && (mu_wr_addr == ref_wr_addr) &&
+        (!mu_wr_en || ((mu_wr_s0 == ref_wr_s0) && (mu_wr_s1 == ref_wr_s1))),
+      clk, !rst_b)
+    `ABR_ASSERT(MlkemMuLaneValid_A, mu_wr_en == sampler_top_inst.g_masked_cbd.mu_lane_valid, clk, !rst_b)
+    `ABR_COVER(MlkemMuLaneWrite_C, mu_wr_en && (mu_wr_s1 != '0), clk, !rst_b)
+  end
+  // Share 1 of m' only enters a masked Keccak, as the second share. Without
+  // the masked Keccak (SHA3_MASKING_EN = 0) it is XORed into the G input.
+  `ABR_ASSERT(MlkemMsgS1Masked_A, mlkem_msg_s1_rd |-> (sha3_masked || !SHA3_MASKING_EN) && msg_valid,
+    clk, !rst_b || zeroize_reg)
+  // The two Keccak shares of each m' word recombine to the decode reference
+  // (independent of the share-1 register and the read pipeline).
+  if (SHA3_MASKING_EN) begin : g_msg_ref
+    `ABR_ASSERT(MlkemMsgS1RefMatch_A,
+      mlkem_msg_s1_rd |-> ((msg_data_i[0] ^ msg_data_i[1]) ==
+                           g_ct_check.decode_inst.sva_ref_q[mlkem_msg_s1_sel*MsgWidth +: MsgWidth]),
+      clk, !rst_b || zeroize_reg)
+  end
+  // Every decaps read of the message for G uses the shared path.
+  `ABR_ASSERT(MlkemMsgS1Observed_A,
+    abr_ctrl_inst.mlkem_decaps_process && abr_ctrl_inst.sampler_sk_rd_en[0] &&
+      (abr_ctrl_inst.sampler_src == MLKEM_MSG_ID) |-> ##SRAM_LATENCY mlkem_msg_s1_rd,
+    clk, !rst_b || zeroize_reg)
+  // Every Decompress_1 (mu) of an ML-KEM operation goes through the masked mu,
+  // with m'_s1 in decaps.
+  `ABR_ASSERT(MlkemMuObserved_A,
+    decompress_enable && (decompress_mode == decompress_mode_t'(decompress_defines_pkg::DECOMPRESS1)) &&
+      (abr_ctrl_inst.mlkem_encaps_process || abr_ctrl_inst.mlkem_decaps_process) |->
+      mlkem_mu && (mlkem_mu_s1_en == abr_ctrl_inst.mlkem_decaps_process),
+    clk, !rst_b || zeroize_reg)
+  // The share-0 bits the decompress engine read from the message memory and
+  // m'_s1 recombine to the decode reference, row by row.
+  logic [ABR_MEM_ADDR_WIDTH-1:0] sva_mu_row;
+  assign sva_mu_row = decompress_mem_wr_req_raw.addr - aux_dest_base_addr;
+  function automatic logic mu_bits_ok(input logic [ABR_MEM_DATA_WIDTH-1:0] d,
+                                      input logic [COEFF_PER_CLK-1:0] s1,
+                                      input logic [COEFF_PER_CLK-1:0] ref_bits);
+    logic ok;
+    ok = 1'b1;
+    for (int l = 0; l < COEFF_PER_CLK; l++) begin
+      ok &= (((d[l*REG_SIZE +: MLKEM_Q_WIDTH] != '0) ^ s1[l]) == ref_bits[l]);
+    end
+    return ok;
+  endfunction
+  `ABR_ASSERT(MlkemMuS1Ref_A,
+    mlkem_mu_s1_en && (decompress_mem_wr_req_raw.rd_wr_en == RW_WRITE) |->
+      mu_bits_ok(decompress_mem_wr_data_raw[0], msg_s1_q[sva_mu_row[5:0]*COEFF_PER_CLK +: COEFF_PER_CLK],
+                 g_ct_check.decode_inst.sva_ref_q[sva_mu_row[5:0]*COEFF_PER_CLK +: COEFF_PER_CLK]),
+    clk, !rst_b || zeroize_reg)
+  // The masked mu output shares are canonical and recombine to 1665 * bit of
+  // the decode reference (decaps) or to the bypass value written 2 cycles
+  // earlier (encaps). Independent of the B2A internals and its row index.
+  logic [ABR_MEM_ADDR_WIDTH-1:0] sva_mu_wr_row;
+  assign sva_mu_wr_row = mu_wr_addr - aux_dest_base_addr;
+  function automatic logic mu_sum_ok(input logic [ABR_MEM_DATA_WIDTH-1:0] s0,
+                                     input logic [ABR_MEM_DATA_WIDTH-1:0] s1,
+                                     input logic [COEFF_PER_CLK-1:0] ref_bits);
+    logic ok;
+    int unsigned a0, a1;
+    ok = 1'b1;
+    for (int l = 0; l < COEFF_PER_CLK; l++) begin
+      a0 = 32'(s0[l*REG_SIZE +: REG_SIZE]);
+      a1 = 32'(s1[l*REG_SIZE +: REG_SIZE]);
+      ok &= (a0 < MLKEM_Q) && (a1 < MLKEM_Q) &&
+            (((a0 + a1) % MLKEM_Q) == (ref_bits[l] ? (MLKEM_Q + 1) / 2 : 0));
+    end
+    return ok;
+  endfunction
+  function automatic logic [COEFF_PER_CLK-1:0] dec1_bits(input logic [ABR_MEM_DATA_WIDTH-1:0] d);
+    for (int l = 0; l < COEFF_PER_CLK; l++) dec1_bits[l] = (d[l*REG_SIZE +: REG_SIZE] != '0);
+  endfunction
+  `ABR_ASSERT(MlkemMuRef_A,
+    mlkem_mu_s1_en && mu_wr_en |->
+      mu_sum_ok(mu_wr_s0, mu_wr_s1,
+                g_ct_check.decode_inst.sva_ref_q[sva_mu_wr_row[5:0]*COEFF_PER_CLK +: COEFF_PER_CLK]),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemMuEncRef_A,
+    mlkem_mu && !mlkem_mu_s1_en && mu_wr_en |->
+      $past(decompress_mem_wr_req_raw.rd_wr_en == RW_WRITE, 2) &&
+      (mu_wr_addr == $past(decompress_mem_wr_req_raw.addr, 2)) &&
+      mu_sum_ok(mu_wr_s0, mu_wr_s1, dec1_bits($past(decompress_mem_wr_data_raw[0], 2))),
+    clk, !rst_b || zeroize_reg)
+  // Outside decaps m' is unshared; m'_s1 does not outlive the decaps mu.
+  `ABR_ASSERT(MlkemMuEncapsUnshared_A, mlkem_mu && !mlkem_mu_s1_en |-> (msg_s1_q == '0), clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemMsgS1Cleared_A, mlkem_mu_s1_en && mu_done |=> (msg_s1_q == '0), clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemMsgS1Zeroized_A, $past(zeroize_reg) |-> (msg_s1_q == '0), clk, !rst_b)
+  // The masked mu writes the destination rows only, in both memories.
+  `ABR_ASSERT(MlkemMuWritesBoth_A,
+    mlkem_mu && mu_wr_en |-> (decompress_mem_wr_req.rd_wr_en == RW_WRITE) &&
+      (decompress_mem_wr_data[0] == mu_wr_s0) && (decompress_mem_wr_data[MASKED_IDX] == mu_wr_s1),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemMuNoRawWrite_A,
+    mlkem_mu && !mu_wr_en |-> (decompress_mem_wr_req.rd_wr_en == RW_IDLE), clk, !rst_b || zeroize_reg)
+  `ABR_COVER(MlkemMsgS1Rd_C, mlkem_msg_s1_rd && (msg_s1_word != '0), clk, !rst_b)
+  `ABR_COVER(MlkemMuDecaps_C, mlkem_mu_s1_en && mu_done, clk, !rst_b)
+  `ABR_COVER(MlkemMuEncaps_C, mlkem_mu && !mlkem_mu_s1_en && mu_done, clk, !rst_b)
+`endif
+end else begin : g_no_msg_shares
+  assign msg_s1_q    = '0;
+  assign msg_s1_word = '0;
+  assign mu_wr_en    = 1'b0;
+  assign mu_wr_addr  = '0;
+  assign mu_wr_s0    = '0;
+  assign mu_wr_s1    = '0;
+  assign mu_done     = 1'b0;
+  assign mu_lane_mode  = 1'b0;
+  assign mu_lane_valid = 1'b0;
+  assign mu_lane_b_s0  = '0;
+  assign mu_lane_b_s1  = '0;
+end endgenerate
+
+// Shared G output (K', r), simulation checks. The reference is the digest
+// recombined from the two Keccak shares at the G write (independent of the
+// sampler gate, the share-1 register and the scratch-register writes).
+generate if (MASKING_EN && SHA3_MASKING_EN) begin : g_kr_shares
+`ifndef SYNTHESIS
+  logic         sva_kr_g_wr, sva_j_wr, sva_r_msg;
+  logic [511:0] sva_kr_ref_q;
+  logic [2:0]   sva_r_beat;
+  // Decaps K reference: the comparison result recombined from the masked
+  // comparison outputs, the J output recombined from the Keccak shares.
+  logic         sva_eq_s0_q, sva_eq_s1_q, sva_sel_ref;
+  logic [255:0] sva_j_ref, sva_k_ref_q;
+  always_comb sva_sel_ref = sva_eq_s0_q ^ sva_eq_s1_q;
+  always_comb sva_j_ref   = sampler_top_inst.sha3_state_o[0][255:0] ^ sampler_top_inst.sha3_state_o[1][255:0];
+  always_ff @(posedge clk or negedge rst_b) begin
+    if (!rst_b) begin
+      sva_eq_s0_q <= 1'b0;
+      sva_eq_s1_q <= 1'b0;
+      sva_k_ref_q <= '0;
+    end else if (zeroize_reg) begin
+      sva_eq_s0_q <= 1'b0;
+      sva_eq_s1_q <= 1'b0;
+      sva_k_ref_q <= '0;
+    end else begin
+      if (abr_ctrl_inst.set_decaps_valid) begin
+        sva_eq_s0_q <= 1'b0;
+        sva_eq_s1_q <= 1'b0;
+      end else if (ct_result_valid && abr_ctrl_inst.mlkem_decaps_process) begin
+        sva_eq_s0_q <= ct_eq_s0;
+        sva_eq_s1_q <= ct_eq_s1;
+      end
+      if (sva_j_wr)
+        sva_k_ref_q <= sva_sel_ref ? sva_kr_ref_q[255:0] : sva_j_ref;
+    end
+  end
+  always_comb sva_kr_g_wr = sampler_state_dv && (abr_ctrl_inst.abr_instr.operand3 == MLKEM_DEST_K_R_REG_ID) &&
+                            (abr_ctrl_inst.mlkem_encaps_process || abr_ctrl_inst.mlkem_decaps_process);
+  always_comb sva_j_wr    = sampler_state_dv && (abr_ctrl_inst.abr_instr.operand3 == MLKEM_DEST_K_REG_ID) &&
+                            abr_ctrl_inst.mlkem_decaps_process;
+  always_comb sva_r_msg   = msg_valid && abr_ctrl_inst.abr_instr.opcode.keccak_en &&
+                            (abr_ctrl_inst.abr_instr.operand1 == MLKEM_R_ID) &&
+                            (abr_ctrl_inst.mlkem_encaps_process || abr_ctrl_inst.mlkem_decaps_process);
+  always_ff @(posedge clk or negedge rst_b) begin
+    if (!rst_b) begin
+      sva_kr_ref_q <= '0;
+      sva_r_beat   <= '0;
+    end else begin
+      if (sva_kr_g_wr)
+        sva_kr_ref_q <= sampler_top_inst.sha3_state_o[0][511:0] ^ sampler_top_inst.sha3_state_o[1][511:0];
+      if (msg_start)                              sva_r_beat <= '0;
+      else if (sva_r_msg && (sva_r_beat != '1))   sva_r_beat <= sva_r_beat + 3'd1;
+    end
+  end
+
+  // The G write is a shared-output operation and both K' and r are stored shared.
+  `ABR_ASSERT(MlkemKrSharedObserved_A, sva_kr_g_wr |-> mlkem_kr_shared && sampler_top_inst.state_shared_q,
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemRStoredShared_A,
+    $past(sva_kr_g_wr) && !$past(zeroize_reg) |->
+      (abr_ctrl_inst.abr_scratch_reg.mlkem_enc.sigma != sva_kr_ref_q[511:256]) &&
+      ((abr_ctrl_inst.abr_scratch_reg.mlkem_enc.sigma ^ abr_ctrl_inst.mlkem_kr_s1[511:256]) == sva_kr_ref_q[511:256]),
+    clk, !rst_b || zeroize_reg)
+  // Encaps: K' is the result and is folded at the G write.
+  `ABR_ASSERT(MlkemKEncFold_A,
+    $past(sva_kr_g_wr && !abr_ctrl_inst.mlkem_decaps_process) && !$past(zeroize_reg) |->
+      (abr_ctrl_inst.abr_scratch_reg.mlkem_enc.shared_key == sva_kr_ref_q[255:0]),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemKS1EncapsZero_A,
+    abr_ctrl_inst.mlkem_encaps_process && !abr_ctrl_inst.mlkem_decaps_process |-> (abr_ctrl_inst.mlkem_kr_s1[255:0] == '0),
+    clk, !rst_b || zeroize_reg)
+  // Decaps: K' stays shared until J.
+  `ABR_ASSERT(MlkemKDecapsShared_A,
+    $past(sva_kr_g_wr && abr_ctrl_inst.mlkem_decaps_process) && !$past(zeroize_reg) |->
+      (abr_ctrl_inst.abr_scratch_reg.mlkem_enc.shared_key != sva_kr_ref_q[255:0]) &&
+      ((abr_ctrl_inst.abr_scratch_reg.mlkem_enc.shared_key ^ abr_ctrl_inst.mlkem_kr_s1[255:0]) == sva_kr_ref_q[255:0]),
+    clk, !rst_b || zeroize_reg)
+  // Masked K selection. At J the key select gets the K', J output and comparison
+  // shares, unrecombined (share 0 of K' is not K', the selector shares are the
+  // comparison output shares); it runs only at J and its inputs are gated.
+  `ABR_ASSERT(MlkemKselOnJ_A, sva_j_wr == abr_ctrl_inst.ksel_go, clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemKselInputs_A,
+    sva_j_wr |->
+      ((abr_ctrl_inst.ksel_kp_s0 ^ abr_ctrl_inst.ksel_kp_s1) == sva_kr_ref_q[255:0]) &&
+      ((abr_ctrl_inst.ksel_kr_s0 ^ abr_ctrl_inst.ksel_kr_s1) == sva_j_ref) &&
+      ((abr_ctrl_inst.ksel_sel_s0 ^ abr_ctrl_inst.ksel_sel_s1) == sva_sel_ref) &&
+      (abr_ctrl_inst.ksel_z == mask_prng_rand[255:0]),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemKselShared_A,
+    sva_j_wr |->
+      (abr_ctrl_inst.ksel_sel_s0 == sva_eq_s0_q) && (abr_ctrl_inst.ksel_sel_s1 == sva_eq_s1_q) &&
+      (abr_ctrl_inst.ksel_kp_s0 != sva_kr_ref_q[255:0]),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemKselInGated_A,
+    !abr_ctrl_inst.ksel_go |->
+      !abr_ctrl_inst.ksel_sel_s0 && !abr_ctrl_inst.ksel_sel_s1 &&
+      (abr_ctrl_inst.ksel_kp_s0 == '0) && (abr_ctrl_inst.ksel_kp_s1 == '0) &&
+      (abr_ctrl_inst.ksel_kr_s0 == '0) && (abr_ctrl_inst.ksel_kr_s1 == '0) && (abr_ctrl_inst.ksel_z == '0),
+    clk, !rst_b)
+  // The result write does not collide with a sampler write; K' share 1 is cleared at J.
+  `ABR_ASSERT(MlkemKselNoOverlap_A, abr_ctrl_inst.ksel_valid |-> !sampler_state_dv, clk, !rst_b || zeroize_reg)
+  // Accept -> K = K', reject -> K = J output.
+  `ABR_ASSERT(MlkemKDecapsFold_A,
+    $past(abr_ctrl_inst.ksel_valid) && !$past(zeroize_reg) |->
+      (abr_ctrl_inst.abr_scratch_reg.mlkem_enc.shared_key == sva_k_ref_q) &&
+      (abr_ctrl_inst.mlkem_kr_s1[255:0] == '0),
+    clk, !rst_b || zeroize_reg)
+  // Decaps completes only after the selected K is written.
+  `ABR_ASSERT(MlkemKAtDone_A,
+    abr_ctrl_inst.mlkem_decaps_process && abr_ctrl_inst.mlkem_process_done |->
+      !abr_ctrl_inst.ksel_busy && (abr_ctrl_inst.abr_scratch_reg.mlkem_enc.shared_key == sva_k_ref_q),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemEqSharesCleared_A,
+    $past(abr_ctrl_inst.mlkem_process_done || zeroize_reg) |->
+      !abr_ctrl_inst.mlkem_eq_s0_q && !abr_ctrl_inst.mlkem_eq_s1_q, clk, !rst_b)
+  `ABR_ASSERT(MlkemKrS1Cleared_A,
+    $past(abr_ctrl_inst.mlkem_process_done || zeroize_reg) |-> (abr_ctrl_inst.mlkem_kr_s1 == '0), clk, !rst_b)
+  // r: each PRF(r, i) word recombines to the reference (beats 0-3; beat 4 holds i).
+  `ABR_ASSERT(MlkemRS1RefMatch_A,
+    sva_r_msg && (sva_r_beat < 3'd4) |->
+      sha3_masked && ((msg_data_i[0] ^ msg_data_i[1]) == sva_kr_ref_q[256 + sva_r_beat*64 +: 64]),
+    clk, !rst_b || zeroize_reg)
+  // Share 1 of r only enters a masked Keccak that absorbs r.
+  `ABR_ASSERT(MlkemRS1OnlyR_A,
+    (mlkem_r_s1_data != '0) |-> sha3_masked && (abr_ctrl_inst.abr_instr.operand1 == MLKEM_R_ID),
+    clk, !rst_b || zeroize_reg)
+  `ABR_COVER(MlkemKEncFold_C, sva_kr_g_wr && !abr_ctrl_inst.mlkem_decaps_process, clk, !rst_b)
+  `ABR_COVER(MlkemKDecapsAccept_C, sva_j_wr && sva_sel_ref, clk, !rst_b)
+  `ABR_COVER(MlkemKDecapsReject_C, sva_j_wr && !sva_sel_ref, clk, !rst_b)
+  `ABR_COVER(MlkemKselStall_C,
+    (abr_ctrl_inst.abr_prog_cntr == MLKEM_DECAPS_E) && abr_ctrl_inst.mlkem_decaps_process && abr_ctrl_inst.ksel_busy,
+    clk, !rst_b)
+  `ABR_COVER(MlkemRS1Rd_C, sva_r_msg && (sva_r_beat == 3'd3) && (mlkem_r_s1_data != '0), clk, !rst_b)
+  // Decaps J(z||c) is a masked Keccak with a shared output: z enters as two
+  // shares (share 0 is not z) and the J output reaches the key select shared.
+  logic sva_z_msg;
+  always_comb sva_z_msg = msg_valid && (&msg_strobe) && abr_ctrl_inst.abr_instr.opcode.keccak_en &&
+                          (abr_ctrl_inst.abr_instr.operand1 == MLKEM_SEED_Z_ID) && abr_ctrl_inst.mlkem_decaps_process;
+  `ABR_ASSERT(MlkemZShared_A,
+    sva_z_msg |-> sha3_masked && (msg_data_i[0] != msg_data) && ((msg_data_i[0] ^ msg_data_i[1]) == msg_data),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MlkemJShared_A,
+    sva_j_wr |-> sha3_masked && mlkem_kr_shared && sampler_top_inst.state_shared_q &&
+                 (abr_ctrl_inst.ksel_kr_s0 != sva_j_ref),
+    clk, !rst_b || zeroize_reg)
+  `ABR_COVER(MlkemZShared_C, sva_z_msg && sha3_masked, clk, !rst_b)
+`endif
+end endgenerate
+
+// Message interface, simulation checks. The controller does not observe msg_rdy
+// for its beat issue: a full beat offered while the sha3pad holds a full block
+// for the Keccak is dropped and changes the digest. Masked messages longer than
+// a block are paced by the issue stall in abr_ctrl (msg_fc_*).
+`ifndef SYNTHESIS
+`ABR_ASSERT(MsgNoDrop_A, (msg_valid || decomp_msg_valid) |-> msg_rdy, clk, !rst_b || zeroize_reg)
+`endif
+generate if (SHA3_MASKING_EN) begin : g_msg_fc_sva
+`ifndef SYNTHESIS
+  logic sva_fc_load;
+  always_comb sva_fc_load = sha3_masked && (abr_ctrl_inst.abr_ctrl_fsm_ps == ABR_CTRL_MSG_LOAD);
+  // The issue stall uses the sha3pad block size and its delivered-beat count
+  // tracks the sha3pad block fill.
+  `ABR_ASSERT(MsgFcBlkBeats_A,
+    sva_fc_load |-> (abr_ctrl_inst.msg_fc_blk_beats == sampler_top_inst.sha3_inst.u_pad.block_addr_limit),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MsgFcPadCount_A,
+    sha3_masked && (abr_ctrl_inst.abr_ctrl_fsm_ps inside {ABR_CTRL_MSG_LOAD, ABR_CTRL_MSG_WAIT}) |->
+      (sampler_top_inst.sha3_inst.u_pad.wr_message == abr_ctrl_inst.msg_fc_dlv_cnt),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MsgFcCntBound_A,
+    sva_fc_load |-> (abr_ctrl_inst.msg_fc_dlv_cnt <= abr_ctrl_inst.msg_fc_iss_cnt) &&
+                    (abr_ctrl_inst.msg_fc_iss_cnt <= abr_ctrl_inst.msg_fc_blk_beats),
+    clk, !rst_b || zeroize_reg)
+  // Masked messages only come from sources with issue control.
+  `ABR_ASSERT(MsgFcSrc_A,
+    sva_fc_load |-> !abr_ctrl_inst.stream_msg_ip &&
+                    !(abr_ctrl_inst.sampler_src inside {MLKEM_EK_REG_ID, MLDSA_PK_REG_ID}),
+    clk, !rst_b || zeroize_reg)
+  `ABR_ASSERT(MsgFcNoDecomp_A, decomp_msg_valid |-> !sha3_masked, clk, !rst_b || zeroize_reg)
+  `ABR_COVER(MsgFcStall_C, sva_fc_load && abr_ctrl_inst.msg_fc_stall, clk, !rst_b)
+  `ABR_COVER(MsgFcHold_C, sva_fc_load && abr_ctrl_inst.msg_fc_stall && !msg_rdy, clk, !rst_b)
+  `ABR_COVER(MsgFcHandoff_C, sha3_masked && abr_ctrl_inst.msg_fc_handoff, clk, !rst_b)
+`endif
+end endgenerate
+
+// In the mu pass the masked mu replaces the decompress engine's bypass writes and done.
+always_comb begin
+  decompress_mem_wr_req  = decompress_mem_wr_req_raw;
+  decompress_mem_wr_data = decompress_mem_wr_data_raw;
+  ctrl_decompress_done   = decompress_done;
+  if (MASKING_EN && mlkem_mu) begin
+    decompress_mem_wr_req.rd_wr_en     = mu_wr_en ? RW_WRITE : RW_IDLE;
+    decompress_mem_wr_req.addr         = mu_wr_addr;
+    decompress_mem_wr_data[0]          = mu_wr_s0;
+    decompress_mem_wr_data[MASKED_IDX] = mu_wr_s1;
+    ctrl_decompress_done               = mu_done;
+  end
+end
+
 always_comb makehint_mem_rd_data_valid = (|makehint_mem_re[SRAM_LATENCY]);
 always_comb sib_mem_rd_data_valid = (|sib_mem_re[1]);
 always_comb normcheck_mem_rd_data_valid = (|normcheck_mem_re[SRAM_LATENCY]) || (|normcheck_mem_re0_bank[SRAM_LATENCY]);

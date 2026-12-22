@@ -115,11 +115,21 @@ package abr_ctrl_pkg;
     localparam int NTT_SEED_LSB = ENTROPY_LSB + ENTROPY_W;                  // 512
     localparam int NTT_SEED_W   = NTT_NUM_LFSR * NTT_LFSR_W;                // 256
     //
-    // Pass 2 (ABR_DEST_LFSR_SEED_REG_ID beat): Keccak PRNG state seeds, keyed by
-    // the pass-1 entropy feedback.
-    //   [ keccak prng seeds | unused ]
-    //   0                  864      1088
-    localparam int KECCAK_SEED_LSB = 0;
+    // Pass 2 (ABR_DEST_LFSR_SEED_REG_ID beat): Keccak PRNG state seeds and the
+    // masking-PRNG key/IV, keyed by the pass-1 entropy feedback.
+    //   [ keccak prng seeds | prng key | prng iv | unused ]
+    //   0                  864        944       1024     1088
+    localparam int KECCAK_SEED_LSB    = 0;
+    localparam int MASK_PRNG_KEY_W    = 80;
+    localparam int MASK_PRNG_SEED_LSB = KECCAK_SEED_LSB + KECCAK_SEED_W;    // 864
+    localparam int MASK_PRNG_SEED_W   = 2 * MASK_PRNG_KEY_W;                // 160
+
+    // Key and IV of abr_mlkem_mask_prng (the arithmetic-share splitter mask
+    // source); kept separate from abr_lfsr_seed_t (Keccak and NTT seeds).
+    typedef struct packed {
+      logic [MASK_PRNG_KEY_W-1:0] iv;
+      logic [MASK_PRNG_KEY_W-1:0] key;
+    } abr_mask_prng_seed_t;
 
     localparam SK_MEM_DEPTH = 1192;
     localparam SK_MEM_BANK_DEPTH = SK_MEM_DEPTH/2;
@@ -311,6 +321,7 @@ package abr_ctrl_pkg;
     localparam abr_opcode_t ABR_UOP_MLKEM_MASKED_PWA       = '{keccak_en: 1'b0, sampler_en:1'b0, ntt_en:1'b1, aux_en: 1'b0, mode:MLKEM_PWA,            masking_en:1'b1, recombine_en:1'b0, shuffling_en:1'b1, mask_keccak_en:1'b0};
     localparam abr_opcode_t ABR_UOP_MLKEM_MASKED_PWM       = '{keccak_en: 1'b0, sampler_en:1'b0, ntt_en:1'b1, aux_en: 1'b0, mode:MLKEM_PWM,            masking_en:1'b1, recombine_en:1'b0, shuffling_en:1'b1, mask_keccak_en:1'b0};
     localparam abr_opcode_t ABR_UOP_MLKEM_MASKED_PWMA      = '{keccak_en: 1'b0, sampler_en:1'b0, ntt_en:1'b1, aux_en: 1'b0, mode:MLKEM_PWM_ACCUM,      masking_en:1'b1, recombine_en:1'b0, shuffling_en:1'b1, mask_keccak_en:1'b0};
+    localparam abr_opcode_t ABR_UOP_MLKEM_PWS              = '{keccak_en: 1'b0, sampler_en:1'b0, ntt_en:1'b1, aux_en: 1'b0, mode:MLKEM_PWS,            masking_en:1'b0, recombine_en:1'b0, shuffling_en:1'b1, mask_keccak_en:1'b0};
     localparam abr_opcode_t ABR_UOP_MLKEM_PWS_R            = '{keccak_en: 1'b0, sampler_en:1'b0, ntt_en:1'b1, aux_en: 1'b0, mode:MLKEM_PWS,            masking_en:1'b0, recombine_en:1'b1, shuffling_en:1'b1, mask_keccak_en:1'b0};
 
     //Load Keccak with data but don't run it yet

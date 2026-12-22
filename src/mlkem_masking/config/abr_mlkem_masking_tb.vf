@@ -1,0 +1,7 @@
+-f ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/config/abr_mlkem_masking.vf
++incdir+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/abr_mlkem_mask_tb_pkg.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_mlkem_masked_cbd.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_mlkem_masked_interval.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_mlkem_masked_eq_acc.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_mlkem_masked_key_select.sv

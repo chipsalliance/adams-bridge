@@ -675,9 +675,11 @@ module abr_seq
                 MLKEM_DECAPS_S+ 15 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_MASKED_PWMA, imm:'h0000, length:'d00, operand1:MLKEM_S2_BASE, operand2:MLKEM_UP2_BASE, operand3:MLKEM_SU_MASKED_BASE};
                 MLKEM_DECAPS_S+ 16 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_MASKED_PWMA, imm:'h0000, length:'d00, operand1:MLKEM_S3_BASE, operand2:MLKEM_UP3_BASE, operand3:MLKEM_SU_MASKED_BASE};
                 MLKEM_DECAPS_S+ 17 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_MASKED_INTT, imm:'h0000, length:'d00, operand1:MLKEM_SU_MASKED_BASE, operand2:ABR_TEMP0_BASE, operand3:MLKEM_SU_BASE};
-                // Fused PWS_R — absorbs the prior RECOMBINE into PWS's pwm_b read.
-                MLKEM_DECAPS_S+ 18 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_PWS_R, imm:'h0000, length:'d00, operand1:MLKEM_SU_BASE, operand2:MLKEM_V_BASE, operand3:MLKEM_V_BASE};
-                MLKEM_DECAPS_S+ 19 : data_o_rom <= '{opcode:ABR_UOP_COMPRESS, imm:'h0100, length:'d00, operand1:MLKEM_V_BASE, operand2:ABR_NOP, operand3:MLKEM_DEST_MSG_MEM_OFFSET};
+                // w = v - s^T u without recombining s^T u: share 0 becomes w_s0 = v - (s^T u)_0 in place,
+// share 1 stays (s^T u)_1, so SU_BASE holds w = w_s0 - w_s1. The decode pass reads both
+// shares (COMPRESS_R); with masking the masked decode writes m', otherwise Compress_1(w).
+                MLKEM_DECAPS_S+ 18 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_PWS, imm:'h0000, length:'d00, operand1:MLKEM_SU_BASE, operand2:MLKEM_V_BASE, operand3:MLKEM_SU_BASE};
+                MLKEM_DECAPS_S+ 19 : data_o_rom <= '{opcode:ABR_UOP_COMPRESS_R, imm:'h0100, length:'d00, operand1:MLKEM_SU_BASE, operand2:ABR_NOP, operand3:MLKEM_DEST_MSG_MEM_OFFSET};
                 //MLKEM Encaps
                 //rnd_seed=Keccak(entropy||counter)
                 MLKEM_ENCAPS_S     : data_o_rom <= '{opcode:ABR_UOP_LD_SHAKE256, imm:'h0000, length:'d64, operand1:ABR_ENTROPY_ID, operand2:ABR_NOP, operand3:ABR_NOP};
@@ -735,12 +737,12 @@ module abr_seq
                 MLKEM_ENCAPS_S+ 51 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_MASKED_INTT, imm:'h0000, length:'d00, operand1:MLKEM_TY_MASKED_BASE, operand2:ABR_TEMP0_BASE, operand3:MLKEM_V_BASE};
                 MLKEM_ENCAPS_S+ 52 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_MASKED_PWA, imm:'h0000, length:'d00, operand1:MLKEM_V_BASE, operand2:MLKEM_E_2_BASE, operand3:MLKEM_V_BASE};
                 MLKEM_ENCAPS_S+ 53 : data_o_rom <= '{opcode:ABR_UOP_DECOMPRESS, imm:'h0100, length:'d00, operand1:MLKEM_SRC_MSG_MEM_OFFSET, operand2:ABR_NOP, operand3:MLKEM_MU_BASE};
-                MLKEM_ENCAPS_S+ 54 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_PWA, imm:'h0000, length:'d00, operand1:MLKEM_V_BASE, operand2:MLKEM_MU_BASE, operand3:MLKEM_V_BASE};
+                MLKEM_ENCAPS_S+ 54 : data_o_rom <= '{opcode:ABR_UOP_MLKEM_MASKED_PWA, imm:'h0000, length:'d00, operand1:MLKEM_V_BASE, operand2:MLKEM_MU_BASE, operand3:MLKEM_V_BASE};
                 MLKEM_ENCAPS_S+ 55 : data_o_rom <= '{opcode:ABR_UOP_COMPRESS_R, imm:'h0422, length:'d00, operand1:MLKEM_UP0_BASE, operand2:ABR_NOP, operand3:MLKEM_DEST_C1_MEM_OFFSET};
                 MLKEM_ENCAPS_S+ 56 : data_o_rom <= '{opcode:ABR_UOP_COMPRESS_R, imm:'h0121, length:'d00, operand1:MLKEM_V_BASE, operand2:ABR_NOP, operand3:MLKEM_DEST_C2_MEM_OFFSET};
                 MLKEM_ENCAPS_E  + 0 : data_o_rom <= '{opcode:ABR_UOP_NOP, imm:'h0000, length:'d00, operand1:ABR_NOP, operand2:ABR_NOP, operand3:ABR_NOP};
-                MLKEM_DECAPS_CHK + 0: data_o_rom <= '{opcode:ABR_UOP_LD_SHAKE256,  imm:'h0000, length:'d32, operand1:MLKEM_SEED_Z_ID, operand2:ABR_NOP, operand3:ABR_NOP};
-                MLKEM_DECAPS_CHK + 1: data_o_rom <= '{opcode:ABR_UOP_SHAKE256,  imm:'h0000, length:CT_NUM_BYTES, operand1:MLKEM_CIPHERTEXT_ID, operand2:ABR_NOP, operand3:MLKEM_DEST_K_REG_ID};
+                MLKEM_DECAPS_CHK + 0: data_o_rom <= '{opcode:ABR_UOP_LD_MASKED_SHAKE256,  imm:'h0000, length:'d32, operand1:MLKEM_SEED_Z_ID, operand2:ABR_NOP, operand3:ABR_NOP};
+                MLKEM_DECAPS_CHK + 1: data_o_rom <= '{opcode:ABR_UOP_MASKED_SHAKE256,  imm:'h0000, length:CT_NUM_BYTES, operand1:MLKEM_CIPHERTEXT_ID, operand2:ABR_NOP, operand3:MLKEM_DEST_K_REG_ID};
                 MLKEM_DECAPS_E   + 0: data_o_rom <= '{opcode:ABR_UOP_NOP, imm:'h0000, length:'d00, operand1:ABR_NOP, operand2:ABR_NOP, operand3:ABR_NOP};
 
                 default :              data_o_rom <= '{opcode: ABR_UOP_NOP, imm:'h0000, length:'d00, operand1:ABR_NOP, operand2:ABR_NOP, operand3:ABR_NOP};
