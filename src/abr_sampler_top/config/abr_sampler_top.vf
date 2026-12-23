@@ -10,6 +10,7 @@
 +incdir+${ADAMSBRIDGE_ROOT}/src/sample_in_ball/rtl
 +incdir+${ADAMSBRIDGE_ROOT}/src/cbd_sampler/rtl
 +incdir+${ADAMSBRIDGE_ROOT}/src/abr_sha3/rtl
++incdir+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_params_pkg.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_reg_pkg.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_sampler_top/rtl/abr_sampler_pkg.sv
