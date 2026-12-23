@@ -223,6 +223,8 @@ import kv_defines_pkg::*;
   // debugUnlock_or_scan_mode_switch in the next cycle in which a CBD op has a
   // valid Keccak state (for a masked op, sha3_state_dv && cbd_masked_q). A
   // register write cannot be timed to hit that cycle.
+  // The sampler mode is compared as an integer because hdl_top is compiled
+  // with its own copy of abr_sampler_pkg, whose enum type differs from the DUT's.
   uvm_event ev_cbd_live;
   uvm_event ev_cbd_live_abort;
   uvm_event ev_cbd_abort_arm;
@@ -237,7 +239,7 @@ import kv_defines_pkg::*;
 
   always @(posedge clk) begin : abr_cbd_abort_monitor
     automatic logic cbd_op = rst &&
-        (dut.sampler_top_inst.sampler_mode_i == abr_sampler_pkg::ABR_CBD_SAMPLER) &&
+        (int'(dut.sampler_top_inst.sampler_mode_i) == int'(abr_sampler_pkg::ABR_CBD_SAMPLER)) &&
         !dut.sampler_top_inst.sampler_start_i;
     automatic logic cbd_live = cbd_op && !cbd_end_q &&
         (cbd_live_q || dut.sampler_top_inst.sha3_state_dv);
@@ -253,7 +255,7 @@ import kv_defines_pkg::*;
   always @(negedge clk) begin : abr_cbd_abort_driver
     cbd_abort_sw = 1'b0;
     if (ev_cbd_abort_arm != null && ev_cbd_abort_arm.is_on() && rst &&
-        (dut.sampler_top_inst.sampler_mode_i == abr_sampler_pkg::ABR_CBD_SAMPLER) &&
+        (int'(dut.sampler_top_inst.sampler_mode_i) == int'(abr_sampler_pkg::ABR_CBD_SAMPLER)) &&
         !dut.sampler_top_inst.sampler_start_i && dut.sampler_top_inst.sha3_state_dv) begin
       cbd_abort_sw = 1'b1;
       ev_cbd_abort_arm.reset();
