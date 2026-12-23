@@ -115,8 +115,9 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
 - The share-1 gate in front of the recombining XOR in `abr_sampler_top.sv`
   is not part of the probing model. Its assertions
   (`MaskedCbdNoRecombine_A`, `MaskedCbdS1ClearOnExit_A`) check it in every
-  UVM test, and `ML_KEM_cbd_zeroize_test` zeroizes during masked CBD ops so
-  that the abort path is exercised (cover `MaskedCbdLiveAbort_C`).
+  UVM test, and `ML_KEM_cbd_zeroize_test` zeroizes during masked CBD ops,
+  including in cycles in which share 1 of the Keccak state is valid, so that
+  the abort path is exercised (cover `MaskedCbdLiveAbort_C`).
 
 ```bash
 export ADAMSBRIDGE_ROOT=<repo>
