@@ -124,7 +124,7 @@ def check_rtl_dump(path, unroll, mutate_expected=False):
     except (OSError, IndexError, KeyError, ValueError) as e:
         print("ERROR malformed dump header: %r" % e)
         return False
-    if U != unroll:
+    if unroll is not None and U != unroll:
         print("unroll mismatch hdr=%d arg=%d" % (U, unroll))
         return False
     rows = [l.split() for l in lines[1:] if l.strip() and not l.startswith("#")]

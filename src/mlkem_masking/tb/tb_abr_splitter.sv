@@ -153,8 +153,9 @@ module tb_abr_splitter;
     end
     $display("SPLITTER_TB src=%s mldsa=%0d exh=%0d words=%0d checked=%0d errors=%0d",
              src, mldsa, exh, n_words, checked, errs);
-    if (errs == 0 && checked == N * COEFF_PER_CLK) $display("TEST PASSED");
-    else $display("TEST FAILED");
+    if (errs != 0 || checked != N * COEFF_PER_CLK)
+      $fatal(1, "TEST FAILED errors=%0d checked=%0d expected=%0d", errs, checked, N * COEFF_PER_CLK);
+    $display("TEST PASSED");
     $finish;
   end
 endmodule

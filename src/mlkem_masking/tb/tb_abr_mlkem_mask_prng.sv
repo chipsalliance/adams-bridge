@@ -102,11 +102,9 @@ module tb_abr_mlkem_mask_prng;
     if (ready !== 1'b0 || rand_w !== '0) begin errs++; $display("ERROR zeroize did not clear outputs"); end
     run_phase({dump, "_b.txt"}, kb, ivb, 1'b0);
     $display("PRNG_TB U=%0d OREG=%0d words_per_phase=%0d inline_errors=%0d", U, OREG, N, errs);
-    if (errs == 0)
-      $display("INLINE CHECKS PASSED (keystream unchecked: run model/trivium_ref.py --rtl-dump %s_a.txt and %s_b.txt)",
-               dump, dump);
-    else
-      $display("TEST FAILED");
+    if (errs != 0) $fatal(1, "TEST FAILED inline_errors=%0d", errs);
+    $display("INLINE CHECKS PASSED (keystream unchecked: run model/trivium_ref.py --rtl-dump %s_a.txt --unroll %0d, and the same for %s_b.txt)",
+             dump, U, dump);
     $finish;
   end
 endmodule
