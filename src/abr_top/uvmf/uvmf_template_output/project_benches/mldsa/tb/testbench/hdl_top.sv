@@ -211,12 +211,15 @@ import kv_defines_pkg::*;
   // pragma uvmf custom perf_monitor end
 
   // pragma uvmf custom cbd_abort_monitor begin
-  // Observation only, for ML_KEM_cbd_zeroize_sequence. ev_cbd_live fires when
-  // the Keccak state of a CBD sampling op becomes valid; ev_cbd_live_abort
-  // fires when a zeroize arrives while it is valid.
+  // Observation only, for ML_KEM_cbd_zeroize_sequence. A CBD sampling op is
+  // live from its first valid Keccak state until it completes; the Keccak
+  // state stays loaded between squeezes, while the state-valid flag is low.
+  // ev_cbd_live fires once per op when it becomes live, and ev_cbd_live_abort
+  // fires when a zeroize arrives while it is live.
   uvm_event ev_cbd_live;
   uvm_event ev_cbd_live_abort;
-  logic     cbd_live_prev = 1'b0;
+  logic     cbd_live_q = 1'b0;  // current CBD op has had a valid Keccak state
+  logic     cbd_end_q  = 1'b0;  // current CBD op has completed or been zeroized
 
   initial begin
     ev_cbd_live       = uvm_event_pool::get_global("ev_cbd_live");
@@ -224,12 +227,16 @@ import kv_defines_pkg::*;
   end
 
   always @(posedge clk) begin : abr_cbd_abort_monitor
-    automatic logic cbd_live = rst &&
+    automatic logic cbd_op = rst &&
         (dut.sampler_top_inst.sampler_mode_i == abr_sampler_pkg::ABR_CBD_SAMPLER) &&
-        dut.sampler_top_inst.sha3_state_dv;
-    if (cbd_live & ~cbd_live_prev) ev_cbd_live.trigger();
-    if (cbd_live & dut.sampler_top_inst.zeroize) ev_cbd_live_abort.trigger();
-    cbd_live_prev = cbd_live;
+        !dut.sampler_top_inst.sampler_start_i;
+    automatic logic cbd_live = cbd_op && !cbd_end_q &&
+        (cbd_live_q || dut.sampler_top_inst.sha3_state_dv);
+    if (cbd_live && !cbd_live_q) ev_cbd_live.trigger();
+    if (cbd_live && dut.sampler_top_inst.zeroize) ev_cbd_live_abort.trigger();
+    cbd_live_q = cbd_live && !dut.sampler_top_inst.zeroize;
+    cbd_end_q  = cbd_op && (cbd_end_q || dut.sampler_top_inst.sampler_done ||
+                            dut.sampler_top_inst.zeroize);
   end
   // pragma uvmf custom cbd_abort_monitor end
 
