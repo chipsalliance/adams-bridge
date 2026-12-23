@@ -85,7 +85,8 @@ package abr_ctrl_pkg;
     localparam KECCAK_RAND_W       = KECCAK_PRNG_NUM * KECCAK_PRNG_OUT_W;      // 867
     localparam KECCAK_SEED_W       = KECCAK_PRNG_NUM * KECCAK_PRNG_STATE_W;    // 864
 
-    // Two 64-bit LFSRs supply each 96-bit splitter plus 6-bit shuffle stream.
+    // Two 64-bit LFSRs per stream; only the 6-bit NTT shuffle index is used.
+    // The splitter masks come from the mask PRNG (abr_mlkem_mask_prng).
     localparam NTT_NUM_RAND_STREAMS = 2;
     localparam NTT_LFSRS_PER_STREAM = 2;
     localparam NTT_NUM_LFSR = NTT_NUM_RAND_STREAMS * NTT_LFSRS_PER_STREAM;
@@ -93,12 +94,12 @@ package abr_ctrl_pkg;
     localparam NTT_RAND_W = NTT_LFSRS_PER_STREAM * NTT_LFSR_W;
 
     // Aggregated seed delivered from the sequencer in a single struct. The NTT
-    // shuffle/split seeds are always consumed; the Keccak PRNG seeds are only
+    // shuffle seeds are always consumed; the Keccak PRNG seeds are only
     // consumed when SHA3 masking is enabled (their generate branch in abr_top is
     // elided otherwise, so they prune away).
     typedef struct packed {
       logic [KECCAK_PRNG_NUM-1:0][KECCAK_PRNG_STATE_W-1:0] keccak;  // Keccak PRNG state seeds
-      logic [NTT_NUM_LFSR-1:0][NTT_LFSR_W-1:0]       ntt;  // NTT shuffle/split LFSR seeds
+      logic [NTT_NUM_LFSR-1:0][NTT_LFSR_W-1:0]       ntt;  // NTT shuffle LFSR seeds
     } abr_lfsr_seed_t;
 
     // The entropy pool is refreshed and the LFSRs/PRNGs are seeded by TWO SHAKE256

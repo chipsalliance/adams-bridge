@@ -1215,7 +1215,9 @@ end
 // Masking PRNG for the arithmetic-share splitters (sampler, skdecode,
 // decompress): Trivium unrolled MASK_PRNG_W steps per cycle, so every cycle
 // delivers MASK_PRNG_W fresh keystream bits. Re-seeded together with the
-// LFSRs on every ABR_UOP_LFSR; key/IV from LFSR-seed pass 2.
+// LFSRs on every ABR_UOP_LFSR; key/IV from LFSR-seed pass 2. lfsr_enable is
+// the shared seeds-valid pulse: the key/IV are latched on the same pass-2 beat
+// as the Keccak PRNG seeds, so a dedicated enable would fire on the same cycle.
 // Slices: [95:0] -> sampler, decompress and skdecode share a;
 //         [191:96] -> skdecode share b; [383:192] reserved.
 generate

@@ -47,7 +47,7 @@ module abr_splitter
     input  wire                          en_i,
     input  wire                          mode,              // 0 = MLDSA, 1 = MLKEM
     input  wire  [ABR_MEM_DATA_WIDTH-1:0] data_i,          // 96-bit input word
-    input  wire  [ABR_MEM_DATA_WIDTH-1:0] rand_i,          // 96-bit random from LFSR
+    input  wire  [ABR_MEM_DATA_WIDTH-1:0] rand_i,          // 96-bit random from mask PRNG
 
     output logic [ABR_MEM_DATA_WIDTH-1:0] share0_o,        // 96-bit share 0 (random)
     output logic [ABR_MEM_DATA_WIDTH-1:0] share1_o,        // 96-bit share 1 (data - rand) mod q

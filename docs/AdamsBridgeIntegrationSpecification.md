@@ -147,10 +147,11 @@ The masking seeds form a chain over all operations since reset:
     [Dual-NTT execution](AdamsBridge_MLDSA.md#dual-ntt-execution).
 
 Each seed therefore depends on every `ABR_ENTROPY` value written since reset,
-for example by ROM and then by runtime firmware. Predicting the masks of an
-operation requires all of that entropy, not only the most recent value. To
-keep the chain, the following `abr_ctrl` registers are cleared only by
-`rst_b`. Zeroize (`MLDSA_CTRL.ZEROIZE`, `MLKEM_CTRL.ZEROIZE` or
+for example by ROM and then by runtime firmware. While the state listed below
+stays inaccessible, predicting the masks of an operation requires all of that
+entropy, not only the most recent value. To keep the chain, the following
+`abr_ctrl` registers are cleared only by `rst_b`. Zeroize
+(`MLDSA_CTRL.ZEROIZE`, `MLKEM_CTRL.ZEROIZE` or
 `debugUnlock_or_scan_mode_switch`) does not clear them:
 
 *   `lfsr_entropy_reg`, the entropy pool;
@@ -158,8 +159,17 @@ keep the chain, the following `abr_ctrl` registers are cleared only by
 *   `mask_prng_seed_o`, the key and IV of the mask PRNG;
 *   `counter_reg`, the free-running counter.
 
-These registers hold no key material. The mask PRNG state and output are
-cleared by zeroize. Firmware should write fresh entropy to `ABR_ENTROPY` before
-every operation, as in the programming sequences, so that each operation adds
-new entropy to the chain. Integrators who require this state to be cleared on
-debug unlock or on a scan-mode switch must assert `rst_b` for those events.
+These registers hold no ML-DSA or ML-KEM private-key material, but the
+side-channel countermeasures rely on keeping them confidential.
+`mask_prng_seed_o` and `lfsr_seed_o.keccak` determine the mask PRNG and
+masked-Keccak randomness, and `lfsr_seed_o.ntt` the NTT shuffle order,
+generated since the most recent reseed (the `ABR_UOP_LFSR` step of each
+operation prologue). `lfsr_entropy_reg` and `counter_reg` determine the next
+seeds until fresh `ABR_ENTROPY` is mixed in. Mask unpredictability therefore
+relies on protecting this state and on supplying fresh, unpredictable
+entropy; accumulated entropy does not protect the masks once their seed is
+exposed. The mask PRNG state and output are cleared by zeroize. Firmware
+should write fresh entropy to `ABR_ENTROPY` before every operation, as in the
+programming sequences, so that each operation adds new entropy to the chain.
+Integrators who require this state to be cleared on debug unlock or on a
+scan-mode switch must assert `rst_b` for those events.
