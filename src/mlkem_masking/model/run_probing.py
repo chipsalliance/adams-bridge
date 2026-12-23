@@ -185,8 +185,10 @@ def check_interval_mc(n, configs, variant=None, expect=True, tag="", seed=2):
 # transaction 1 (glitch- and transition-extended: both D-input cones).  The
 # secret class is the pair of per-transaction secrets, and the public
 # parameters (weight, mode, interval bounds) may change between the two.
-# Back-to-back issue is the worst case; an idle cycle in between only
-# replaces one side of a transition with public data.
+# The gadgets register every cycle, valid or not, so a bubble does not reset
+# a register to public data: it re-processes the held input sharing with fresh
+# randomness.  The "held" case models this (transaction 1 reuses the input
+# sharing and public parameters of transaction 0, with independent randomness).
 #
 # Negative control "stuck": transaction 1 reuses the randomness of
 # transaction 0 (a stalled PRNG).  It must leak with transition probes.  The
@@ -213,9 +215,10 @@ class _Txn(object):
         self.C.output(self._nm(name), s)
 
 
-def _txn_tag(trans, stuck):
-    return "%s%s" % (" [NC stuck randomness]" if stuck else "",
-                     "" if trans else " [no transition probes]")
+def _txn_tag(trans, stuck, held=False):
+    return "%s%s%s" % (" [held sharing, fresh randomness]" if held else "",
+                       " [NC stuck randomness]" if stuck else "",
+                       "" if trans else " [no transition probes]")
 
 
 def _b2a_txn(V, x, m, r, w, q):
@@ -229,22 +232,32 @@ def b2a_weight_pairs(q):
     return [(w0, w1) for w0 in (1, q - 1, h) for w1 in (1, q - 1, h)]
 
 
-def check_b2a_2txn(q, pairs, stuck=False, trans=True):
+def check_b2a_2txn(q, pairs, stuck=False, trans=True, held=False):
     ok = True
     for (w0, w1) in pairs:
-        if stuck:
+        if held:
+            x0, m0, r0, r1 = mm.enumerate_space((2, 2, q, q))
+            x1, m1 = x0, m0
+            cls, ncls = x0, 2
+        elif stuck:
             x0, m0, r0, x1, m1 = mm.enumerate_space((2, 2, q, 2, 2))
             r1 = r0
         else:
             x0, m0, r0, x1, m1, r1 = mm.enumerate_space((2, 2, q, 2, 2, q))
+        if not held:
+            cls, ncls = x0 * 2 + x1, 4
         C = mm.Circuit(x0.size)
         func = _b2a_txn(_Txn(C, 0), x0, m0, r0, w0, q)
         func &= _b2a_txn(_Txn(C, 1), x1, m1, r1, w1, q)
         if trans:
             C.add_transition_probes()
-        ok &= record("b2a_bit 2txn q=%d w=%d->%d%s" % (q, w0, w1, _txn_tag(trans, stuck)),
-                     mm.exhaustive_check(C, x0 * 2 + x1, 4), not (stuck and trans), func)
+        ok &= record("b2a_bit 2txn q=%d w=%d->%d%s" % (q, w0, w1, _txn_tag(trans, stuck, held)),
+                     mm.exhaustive_check(C, cls, ncls), not (stuck and trans), func)
     return ok
+
+
+def b2a_held_pairs(q):
+    return [(w, w) for w in (1, q - 1, (q + 1) // 2)]
 
 
 def check_b2a_2txn_mc(n, q=Q, seed=11):
@@ -269,12 +282,16 @@ def _mode(m):
     return "MSG" if m else "CBD"
 
 
-def check_cbd_2txn_exhaustive(q=7, eta=1, stuck=False, trans=True, modes=MODE_PAIRS):
+def check_cbd_2txn_exhaustive(q=7, eta=1, stuck=False, trans=True, modes=MODE_PAIRS, held=False):
     """Exact two-transaction check with eta = 1 (two B2A per lane)."""
     ok = True
     nb = 1 << (2 * eta)
     for (md0, md1) in modes:
-        if stuck:
+        if held:
+            grid = mm.enumerate_space((nb, nb) + (q,) * (4 * eta))
+            s0, k0, r0 = grid[0], grid[1], grid[2:2 + 2 * eta]
+            s1, k1, r1 = s0, k0, grid[2 + 2 * eta:]
+        elif stuck:
             grid = mm.enumerate_space((nb, nb) + (q,) * (2 * eta) + (nb, nb))
             s0, k0, r0 = grid[0], grid[1], grid[2:2 + 2 * eta]
             s1, k1, r1 = grid[-2], grid[-1], r0
@@ -291,29 +308,33 @@ def check_cbd_2txn_exhaustive(q=7, eta=1, stuck=False, trans=True, modes=MODE_PA
         func &= _cbd_func(s1, a, coef, q, md1, eta)
         if trans:
             C.add_transition_probes()
+        cls, ncls = (s0, nb) if held else (s0 * nb + s1, nb * nb)
         ok &= record("cbd_lane 2txn q=%d eta=%d %s->%s (exhaustive)%s" % (
-                         q, eta, _mode(md0), _mode(md1), _txn_tag(trans, stuck)),
-                     mm.exhaustive_check(C, s0 * nb + s1, nb * nb), not (stuck and trans), func)
+                         q, eta, _mode(md0), _mode(md1), _txn_tag(trans, stuck, held)),
+                     mm.exhaustive_check(C, cls, ncls), not (stuck and trans), func)
     return ok
 
 
-def check_cbd_2txn_mc(n, q=Q, stuck=False, modes=MODE_PAIRS, seed=12):
+def check_cbd_2txn_mc(n, q=Q, stuck=False, modes=MODE_PAIRS, seed=12, held=False):
     ok = True
+    ncls = 16 if held else 256
     for (md0, md1) in modes:
         rng = np.random.RandomState(seed)
-        cls = np.repeat(np.arange(256), n)
-        s0, s1 = cls >> 4, cls & 15
+        cls = np.repeat(np.arange(ncls), n)
+        s0, s1 = (cls, cls) if held else (cls >> 4, cls & 15)
         r0 = [rng.randint(0, q, cls.size) for _ in range(4)]
         r1 = r0 if stuck else [rng.randint(0, q, cls.size) for _ in range(4)]
         C = mm.Circuit(cls.size)
-        _, a, coef = _cbd_circuit(q, s0, rng.randint(0, 16, cls.size), r0, md0, C=_Txn(C, 0))
+        k0 = rng.randint(0, 16, cls.size)
+        _, a, coef = _cbd_circuit(q, s0, k0, r0, md0, C=_Txn(C, 0))
         func = _cbd_func(s0, a, coef, q, md0)
-        _, a, coef = _cbd_circuit(q, s1, rng.randint(0, 16, cls.size), r1, md1, C=_Txn(C, 1))
+        k1 = k0 if held else rng.randint(0, 16, cls.size)
+        _, a, coef = _cbd_circuit(q, s1, k1, r1, md1, C=_Txn(C, 1))
         func &= _cbd_func(s1, a, coef, q, md1)
         C.add_transition_probes()
         ok &= record("cbd_lane 2txn q=%d %s->%s (MC n=%d/class)%s" % (
-                         q, _mode(md0), _mode(md1), n, _txn_tag(True, stuck)),
-                     mm.monte_carlo_check(C, cls, 256), not stuck, func, mc=True)
+                         q, _mode(md0), _mode(md1), n, _txn_tag(True, stuck, held)),
+                     mm.monte_carlo_check(C, cls, ncls), not stuck, func, mc=True)
     return ok
 
 
@@ -635,9 +656,13 @@ def main():
         ok &= check_b2a_2txn(7, [(1, 1), (1, 4)], stuck=True)
         ok &= check_b2a_2txn(7, [(1, 1), (1, 4)], stuck=True, trans=False)
         ok &= check_cbd_2txn_exhaustive(7, 1)
+        ok &= check_b2a_2txn(7, b2a_held_pairs(7), held=True)
+        ok &= check_cbd_2txn_exhaustive(7, 1, held=True, modes=[(False, False), (True, True)])
     if a.suite == "txn2":
         ok &= check_b2a_2txn(13, b2a_weight_pairs(13))
         ok &= check_b2a_2txn(61, b2a_weight_pairs(61))
+        ok &= check_b2a_2txn(13, b2a_held_pairs(13), held=True)
+        ok &= check_b2a_2txn(61, b2a_held_pairs(61), held=True)
         ok &= check_b2a_2txn_mc(a.n)
         ok &= check_cbd_2txn_exhaustive(7, 1, stuck=True, modes=[(False, False), (False, True)])
         ok &= check_cbd_2txn_exhaustive(7, 1, stuck=True, trans=False, modes=[(False, True)])
@@ -645,6 +670,7 @@ def main():
         ok &= check_cbd_2txn_mc(n_cbd, 7)
         ok &= check_cbd_2txn_mc(n_cbd, Q)
         ok &= check_cbd_2txn_mc(n_cbd, Q, stuck=True, modes=[(False, True)])
+        ok &= check_cbd_2txn_mc(n_cbd, Q, held=True, modes=[(False, False), (True, True)])
         n_int = max(a.n // 5, 1000)
         ok &= check_interval_2txn_mc(n_int, 7, 3, interval_2txn_configs_small(7))
         ok &= check_interval_2txn_mc(n_int, 7, 3, interval_2txn_configs_small(7)[:1], stuck=True)

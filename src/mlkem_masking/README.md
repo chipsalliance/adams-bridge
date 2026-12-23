@@ -22,6 +22,19 @@ in the Integration Specification.
 Synthesis must keep every gadget register (no retiming or register merging),
 and every random input must be fresh each cycle.
 
+While a masked CBD op runs, `abr_sampler_top.sv` AND-gates share 1 of the
+Keccak state in front of the XOR that recombines the shares.
+`cbd_s1_block_q` keeps the gate closed for one more cycle, so the state is
+cleared before the gate opens, also on a zeroize or reset. Synthesis must keep
+the AND in front of the XOR (never `g ? s0 : s0 ^ s1`), and must keep
+`cbd_s1_block_q` as its own register (no merging or retiming).
+
+The mask PRNG must be seeded before a masked CBD op (`MaskPrngReadyOnCbd_A`).
+An unseeded PRNG gives zero randomness, so the B2A outputs would not be
+masked. The ML-KEM sequences in `abr_seq.sv` seed it (`ABR_UOP_LFSR`) before
+the first masked CBD op. `abr_mlkem_rand_modq` registers its output, so the
+mapped mask lags the PRNG word by one cycle.
+
 ## Mask distribution
 
 `abr_mlkem_rand_modq` maps a uniform K-bit word `R` to `r = (R * q) >> K` in
@@ -54,7 +67,9 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
 - `tb/`: self-checking VCS testbenches against FIPS 203 reference functions
   (`abr_mlkem_mask_tb_pkg.sv`). Plusargs: `+SEED=<n>`, `+DUMP=<file>`, and the
   negative controls `+MUTATE_EXPECTED`, `+MUTATE_ACTUAL`, `+DROP_OUTPUT`,
-  `+INJECT_X`, `+NO_ASSERT`; each control must turn a pass into a fail.
+  `+INJECT_X` and `+INJECT_X +NO_ASSERT` (the injected X must then be caught
+  by the scoreboard, with SVA disabled); each control must turn a pass into a
+  fail. `+NO_ASSERT` on its own is not a negative control.
 - `tb/tb_abr_mlkem_mask_prng.sv` is not self-checking for the keystream. It
   checks warm-up, `ready_o` and zeroize inline and ends with
   `INLINE CHECKS PASSED (keystream unchecked ...)`. The keystream is checked by
@@ -74,7 +89,14 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
   checks exit non-zero on a failure.
 - `model/`: register-level probing models (`maskmodel.py`, `gadgets.py`,
   `run_probing.py`), FIPS 203 interval/mask checks (`fips203_bounds.py`), and
-  an RTL-trace-versus-model cross-check (`xcheck_rtl.py`).
+  an RTL-trace-versus-model cross-check (`xcheck_rtl.py`). The cross-check
+  works in one direction: it checks every modelled register against the RTL
+  trace, but it does not find RTL registers or logic cones that the model
+  lacks, so a structural review of the RTL against the model is still needed.
+- Some models cover masked gadgets whose RTL is not in this directory yet
+  (the interval lane and bounds, `eq_acc`, `key_select`, and their checks in
+  `run_probing.py`, `xcheck_rtl.py` and `fips203_bounds.py`). They specify
+  those gadgets ahead of their RTL.
 - Probing scope: every masked gadget is checked with glitch-extended probes,
   and two consecutive transactions of the B2A and the CBD lane with
   transition-extended probes (`--suite txn2`; `--suite quick` runs the small
@@ -82,12 +104,19 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
   register, so two transactions cover every register of these feed-forward
   gadgets. The second transaction has independent randomness and input
   sharings, and its public parameters (B2A weight, CBD/MSG mode) may differ
-  from the first. The B2A is checked exactly for q = 7, 13 and 61, the CBD
+  from the first. The gadgets register every cycle, so a bubble re-processes
+  the held input sharing with fresh randomness; this held-sharing case is
+  also checked. The B2A is checked exactly for q = 7, 13 and 61, the CBD
   lane exactly for q = 7 with eta = 1, and both by Monte Carlo, including
   q = 3329. A stuck-randomness control (the second transaction reuses the
   randomness of the first) must leak with transition probes and pass without
   them, so the leak comes from the transitions. The model checks the RTL
   structure with exactly uniform randomness, not a netlist.
+- The share-1 gate in front of the recombining XOR in `abr_sampler_top.sv`
+  is not part of the probing model. Its assertions
+  (`MaskedCbdNoRecombine_A`, `MaskedCbdS1ClearOnExit_A`) check it in every
+  UVM test, and `ML_KEM_cbd_zeroize_test` zeroizes during masked CBD ops so
+  that the abort path is exercised (cover `MaskedCbdLiveAbort_C`).
 
 ```bash
 export ADAMSBRIDGE_ROOT=<repo>
@@ -97,6 +126,8 @@ vcs -full64 -sverilog -assert svaext +define+ABR_ASSERT_ON -timescale=1ns/1ps \
     -top tb_abr_mlkem_masked_cbd
 ./simv -exitstatus +SEED=1
 ./simv -exitstatus +SEED=7 +DUMP=dump.txt && python3 model/xcheck_rtl.py cbd dump.txt
+# eta = 3: rebuild with the same command plus
+#   -pvalue+tb_abr_mlkem_masked_cbd.ETA=3
 python3 model/run_probing.py --suite quick
 python3 model/run_probing.py --suite txn2
 ```

@@ -20,14 +20,16 @@
 // testbenches. The references are written directly from FIPS 203 and do not
 // reuse any RTL helper (in particular not abr_mlkem_interval_bounds).
 //
-// Run controls (plusargs), each of which must turn a passing run into a
-// failing one:
+// Run controls (plusargs). Each negative control below must turn a passing
+// run into a failing one:
 //   +MUTATE_EXPECTED  corrupt one expected value in the scoreboard
 //   +MUTATE_ACTUAL    corrupt one internal DUT share register for one cycle
 //   +DROP_OUTPUT      suppress one output-valid strobe
 //   +INJECT_X         drive X on one input share for one valid cycle
-//   +NO_ASSERT        disable all SVA ($assertoff) so that an injected X must
-//                     be caught by the scoreboard alone
+//   +INJECT_X +NO_ASSERT
+//                     the same with all SVA disabled ($assertoff), so that the
+//                     injected X must be caught by the scoreboard alone.
+//                     +NO_ASSERT on its own is not a negative control.
 //   +SEED=<n>         random seed
 //   +DUMP=<file>      per-cycle register trace for the Python model cross-check
 //                     (handled by each testbench; +DUMP_CYCLES=<n> bounds it)
