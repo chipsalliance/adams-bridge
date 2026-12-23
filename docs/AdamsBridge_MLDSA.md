@@ -2220,7 +2220,7 @@ The countermeasure is fully configurable via the top-level `MASKING_EN` paramete
 
 ### Share generation — `abr_splitter`
 
-Shares are produced at every point where secret data enters the memory subsystem: the sampler (rejection / rejection-bounded / CBD / SampleInBall / `exp_mask`), `skdecode`, and `decompress`. The [`abr_splitter.sv`](../src/abr_libs/rtl/abr_splitter.sv) module is a 2-cycle pure pipeline stage that takes a 96-bit producer word containing 4 coefficients in 24-bit lanes (23 bits used for MLDSA, 12 bits used for MLKEM; the remaining lane bits are zero-padded) plus 96 random bits from the top-level LFSR, and emits two 96-bit shares:
+Shares are produced at every point where secret data enters the memory subsystem: the sampler (rejection / rejection-bounded / CBD / SampleInBall / `exp_mask`), `skdecode`, and `decompress`. The [`abr_splitter.sv`](../src/abr_libs/rtl/abr_splitter.sv) module is a 2-cycle pure pipeline stage that takes a 96-bit producer word containing 4 coefficients in 24-bit lanes (23 bits used for MLDSA, 12 bits used for MLKEM; the remaining lane bits are zero-padded) plus 96 random bits per cycle from the masking PRNG (see [Dual-NTT execution](#dual-ntt-execution)), and emits two 96-bit shares:
 
 - `share0_o = r`  (the per-coefficient mask delayed two cycles, becomes share 0)
 - `share1_o = (data − r) mod q`  (computed by `abr_add_sub_mod`)
@@ -2237,8 +2237,21 @@ The mask `r` is the coefficient's 24-bit random lane `R` mapped to `[0, q)`:
 ### Dual-NTT execution
 
 The NTT random sources are banks of 64-bit `FIB_XNOR` LFSRs. Each of the
-two NTT random streams uses two instances (128 state bits), supplying bits
-`[95:0]` to the coefficient splitter and `[101:96]` to shuffling.
+two NTT random streams uses two instances (128 state bits) and supplies bits
+`[101:96]` to shuffling.
+
+When `MASKING_EN = 1`, the splitter masks come from a separate masking PRNG
+([`abr_mlkem_mask_prng`](../src/mlkem_masking/rtl/abr_mlkem_mask_prng.sv)): a
+Trivium stream cipher with an 80-bit key and 80-bit IV, unrolled 384 steps per
+cycle, so every cycle delivers 384 fresh keystream bits. Bits `[95:0]` feed the
+sampler, `decompress` and the first `skdecode` splitter; bits `[191:96]` feed
+the second `skdecode` splitter. The PRNG is re-seeded together with the LFSRs
+and is cleared by zeroize. After the seed-load cycle it runs 1152 warm-up
+steps (three cycles) and then registers its first output, so `ready_o` rises
+five cycles after the seed-load cycle. The splitter registers the mask one
+cycle later, so a splitter may take its first input word six cycles after the
+seed-load cycle at the earliest; `MaskPrngReadyOnSplit_A` checks this in
+simulation.
 
 With SHA3 masking enabled, the masked Keccak core draws its randomness from
 three free-running Trivium stream ciphers
@@ -2253,9 +2266,10 @@ keeps the existing two SHAKE256 derivations of `entropy || counter` before
 loading the LFSRs and Trivium instances together. The free-running counter changes between
 derivations. Pass 1 refreshes the 512-bit entropy pool (bits `[511:0]`) and
 supplies the 256 NTT seed bits (`[767:512]`); pass 2, keyed by the refreshed
-pool, supplies the 864 Trivium state seed bits (`[863:0]`). Only rate bits are
-consumed, and no output bit is shared between destinations. An all-zero
-Trivium seed is replaced by the instance's distinct reset state. These
+pool, supplies the 864 Trivium state seed bits (`[863:0]`) and the 160-bit
+masking-PRNG key and IV (`[1023:864]`). Only rate bits are consumed, and no
+output bit is shared between destinations. An all-zero 288-bit Trivium state
+seed is replaced by the instance's distinct reset state. These
 generators do not by themselves establish side-channel resistance.
 
 The focused [`abr_lfsr_tb`](../src/abr_top/tb/abr_lfsr_tb.sv) testbench checks

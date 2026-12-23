@@ -24,10 +24,10 @@
 // Supports MLDSA (q=8380417, 23-bit coefficients) and MLKEM (q=3329, 12-bit).
 // `ready_o` indicates when (share0_o, share1_o) are stable; the wrapper
 // uses it directly as the downstream DV strobe.
-// Randomness is external: 96 bits per cycle, one 24-bit slot per coefficient.
-// The mask is derived from the rand_i word of the previous cycle and
-// registered (rand_red_q), so the data-to-share latency is unchanged and the
-// mask logic is off the data path.
+// Randomness is external: 96 fresh bits every cycle (one 24-bit slot per
+// coefficient), e.g. from abr_mlkem_mask_prng. The mask is derived from the
+// rand_i word of the previous cycle and registered (rand_red_q), so the
+// data-to-share latency is unchanged and the mask logic is off the data path.
 //   MLKEM: r = (R24 * q) >> 24 over the full 24-bit slot (each r in [0, q)
 //          has 5039 or 5040 preimages).
 //   MLDSA: r = R23 or R23 - q (single conditional subtraction).
@@ -47,7 +47,7 @@ module abr_splitter
     input  wire                          en_i,
     input  wire                          mode,              // 0 = MLDSA, 1 = MLKEM
     input  wire  [ABR_MEM_DATA_WIDTH-1:0] data_i,          // 96-bit input word
-    input  wire  [ABR_MEM_DATA_WIDTH-1:0] rand_i,          // 96-bit random from LFSR
+    input  wire  [ABR_MEM_DATA_WIDTH-1:0] rand_i,          // 96-bit random from mask PRNG
 
     output logic [ABR_MEM_DATA_WIDTH-1:0] share0_o,        // 96-bit share 0 (random)
     output logic [ABR_MEM_DATA_WIDTH-1:0] share1_o,        // 96-bit share 1 (data - rand) mod q

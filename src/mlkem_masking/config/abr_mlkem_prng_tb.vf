@@ -1,0 +1,3 @@
++incdir+${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_mask_prng.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_mlkem_mask_prng.sv

@@ -85,7 +85,8 @@ package abr_ctrl_pkg;
     localparam KECCAK_RAND_W       = KECCAK_PRNG_NUM * KECCAK_PRNG_OUT_W;      // 867
     localparam KECCAK_SEED_W       = KECCAK_PRNG_NUM * KECCAK_PRNG_STATE_W;    // 864
 
-    // Two 64-bit LFSRs supply each 96-bit splitter plus 6-bit shuffle stream.
+    // Two 64-bit LFSRs per stream; only the 6-bit NTT shuffle index is used.
+    // The splitter masks come from the mask PRNG (abr_mlkem_mask_prng).
     localparam NTT_NUM_RAND_STREAMS = 2;
     localparam NTT_LFSRS_PER_STREAM = 2;
     localparam NTT_NUM_LFSR = NTT_NUM_RAND_STREAMS * NTT_LFSRS_PER_STREAM;
@@ -93,12 +94,12 @@ package abr_ctrl_pkg;
     localparam NTT_RAND_W = NTT_LFSRS_PER_STREAM * NTT_LFSR_W;
 
     // Aggregated seed delivered from the sequencer in a single struct. The NTT
-    // shuffle/split seeds are always consumed; the Keccak PRNG seeds are only
+    // shuffle seeds are always consumed; the Keccak PRNG seeds are only
     // consumed when SHA3 masking is enabled (their generate branch in abr_top is
     // elided otherwise, so they prune away).
     typedef struct packed {
       logic [KECCAK_PRNG_NUM-1:0][KECCAK_PRNG_STATE_W-1:0] keccak;  // Keccak PRNG state seeds
-      logic [NTT_NUM_LFSR-1:0][NTT_LFSR_W-1:0]       ntt;  // NTT shuffle/split LFSR seeds
+      logic [NTT_NUM_LFSR-1:0][NTT_LFSR_W-1:0]       ntt;  // NTT shuffle LFSR seeds
     } abr_lfsr_seed_t;
 
     // The entropy pool is refreshed and the LFSRs/PRNGs are seeded by TWO SHAKE256
@@ -115,11 +116,21 @@ package abr_ctrl_pkg;
     localparam int NTT_SEED_LSB = ENTROPY_LSB + ENTROPY_W;                  // 512
     localparam int NTT_SEED_W   = NTT_NUM_LFSR * NTT_LFSR_W;                // 256
     //
-    // Pass 2 (ABR_DEST_LFSR_SEED_REG_ID beat): Keccak PRNG state seeds, keyed by
-    // the pass-1 entropy feedback.
-    //   [ keccak prng seeds | unused ]
-    //   0                  864      1088
-    localparam int KECCAK_SEED_LSB = 0;
+    // Pass 2 (ABR_DEST_LFSR_SEED_REG_ID beat): Keccak PRNG state seeds and the
+    // masking-PRNG key/IV, keyed by the pass-1 entropy feedback.
+    //   [ keccak prng seeds | prng key | prng iv | unused ]
+    //   0                  864        944       1024     1088
+    localparam int KECCAK_SEED_LSB    = 0;
+    localparam int MASK_PRNG_KEY_W    = 80;
+    localparam int MASK_PRNG_SEED_LSB = KECCAK_SEED_LSB + KECCAK_SEED_W;    // 864
+    localparam int MASK_PRNG_SEED_W   = 2 * MASK_PRNG_KEY_W;                // 160
+
+    // Key and IV of abr_mlkem_mask_prng (the arithmetic-share splitter mask
+    // source); kept separate from abr_lfsr_seed_t (Keccak and NTT seeds).
+    typedef struct packed {
+      logic [MASK_PRNG_KEY_W-1:0] iv;
+      logic [MASK_PRNG_KEY_W-1:0] key;
+    } abr_mask_prng_seed_t;
 
     localparam SK_MEM_DEPTH = 1192;
     localparam SK_MEM_BANK_DEPTH = SK_MEM_DEPTH/2;

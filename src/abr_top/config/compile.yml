@@ -43,6 +43,7 @@ requires:
   - abr_defines
   - abr_ctrl_pkg
   - abr_libs
+  - abr_mask_prng
   - abr_sampler_top
   - ntt_top
   - decompose

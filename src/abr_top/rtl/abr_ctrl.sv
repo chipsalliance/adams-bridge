@@ -178,6 +178,7 @@ module abr_ctrl
   // the masked-Keccak Trivium state seeds. All fields are carved from
   // currently-unused upper SHAKE-squeeze bits and are mutually disjoint.
   output abr_lfsr_seed_t lfsr_seed_o,
+  output abr_mask_prng_seed_t mask_prng_seed_o,
 
   //Memory interface export
   abr_sram_if.req sk_bank0_mem_if,
@@ -1412,6 +1413,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_ff @(posedge clk or negedge rst_b) begin
     if (!rst_b) begin
       lfsr_seed_o <= '0;
+      mask_prng_seed_o <= '0;
       lfsr_entropy_reg <= '0;
     end
     else if (set_entropy) begin
@@ -1426,6 +1428,7 @@ always_comb kv_mlkem_seed_data_present = '0;
       // Pass 2: Keccak PRNG seeds from a fresh derivation keyed by pass 1.
       if (abr_instr.operand3 == ABR_DEST_LFSR_SEED_REG_ID) begin
           lfsr_seed_o.keccak <= sampler_state_data_i[KECCAK_SEED_LSB +: KECCAK_SEED_W];
+          mask_prng_seed_o   <= sampler_state_data_i[MASK_PRNG_SEED_LSB +: MASK_PRNG_SEED_W];
       end
     end
   end
@@ -2308,12 +2311,17 @@ always_comb zeroize_mem_o.addr = zeroize_mem_addr;
     (abr_instr.operand3 == ABR_DEST_ENTROPY_REG_ID) |=>
       lfsr_entropy_reg == $past(sampler_state_data_i[511:0]) &&
       lfsr_seed_o.ntt == $past(sampler_state_data_i[767:512]) &&
-      $stable(lfsr_seed_o.keccak), clk, !rst_b)
+      $stable({mask_prng_seed_o, lfsr_seed_o.keccak}), clk, !rst_b)
   `ABR_ASSERT(LfsrKeccakCapture_A,
     sampler_state_dv_i && !set_entropy &&
     (abr_instr.operand3 == ABR_DEST_LFSR_SEED_REG_ID) |=>
       lfsr_seed_o.keccak == $past(sampler_state_data_i[863:0]) &&
+      mask_prng_seed_o.key == $past(sampler_state_data_i[943:864]) &&
+      mask_prng_seed_o.iv == $past(sampler_state_data_i[1023:944]) &&
       $stable(lfsr_seed_o.ntt), clk, !rst_b)
+  // The PRNG key/IV must stay inside the SHAKE256 rate of pass 2.
+  `ABR_ASSERT(MaskPrngSeedInRate_A,
+    MASK_PRNG_SEED_LSB + MASK_PRNG_SEED_W <= SHAKE256_RATE_W, clk, !rst_b)
 
 `ifdef ABR_ASSERT_ON
 `ifndef SYNTHESIS
