@@ -42,7 +42,16 @@ targets:
     directories: [$COMPILE_ROOT/rtl]
     files: []
   tb:
-    directories: [$COMPILE_ROOT/rtl, $COMPILE_ROOT/tb]
+    directories: [$COMPILE_ROOT/rtl]
+    files: []
+---
+provides: [abr_mlkem_masking_tb]
+schema_version: 2.4.0
+requires:
+  - abr_mlkem_masking
+targets:
+  tb:
+    directories: [$COMPILE_ROOT/tb]
     files:
       - $COMPILE_ROOT/tb/abr_mlkem_mask_tb_pkg.sv
       - $COMPILE_ROOT/tb/tb_abr_mlkem_masked_cbd.sv
