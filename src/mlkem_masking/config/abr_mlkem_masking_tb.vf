@@ -26,6 +26,12 @@ ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_mask_prng.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_rand_modq.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_b2a_bit.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_cbd_lane.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/../abr_libs/rtl/abr_masked_AND.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/../abr_libs/rtl/abr_masked_full_adder.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_interval_bounds.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_interval_lane.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_eq_acc.sv
+${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_ct_check.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/abr_mlkem_mask_tb_pkg.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_mlkem_masked_cbd.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/tb/tb_abr_mlkem_masked_interval.sv
