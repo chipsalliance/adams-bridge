@@ -64,6 +64,10 @@ module abr_sampler_top
   input  logic                                        split_en_i,
   input  logic [ABR_MEM_DATA_WIDTH-1:0]               rand_i,
 
+  // Masked CBD bank randomness (fresh every cycle; used only when the bank
+  // is active, see cbd_masked_q)
+  input  logic [CBD_MASK_RAND_W-1:0]                  cbd_rand_i,
+
   // Dedicated masked-Keccak randomness (DOM multipliers)
   input  logic                                        keccak_rand_valid_i,
   input  logic                                        keccak_rand_early_i,
@@ -181,6 +185,16 @@ module abr_sampler_top
   logic splitter_en;
   logic splitter_ready;
 
+  // Masked CBD path (masked Keccak + shared NTT memories): the Keccak state
+  // shares are never recombined (share 1 stays gated off until the state has
+  // been cleared, also on a zeroize or reset); each share has its own PISO
+  // and the CBD bank converts the Boolean shares to arithmetic shares mod q.
+  localparam bit MaskedCbd = Sha3EnMasking && (ABR_NUM_NTT > 1);
+  logic cbd_masked_q;          // registered public enable
+  logic cbd_s1_block_q;        // cbd_masked_q delayed by one cycle, reset to 1
+  logic cbd_m_active;          // bank active or draining
+  logic [2:0] cbd_m_v;         // bank valid pipeline (latency 3)
+
   //Sampler mode muxes
   always_comb begin
     mode = abr_sha3_pkg::Shake;
@@ -297,8 +311,9 @@ module abr_sampler_top
         strength = abr_sha3_pkg::L256;
         vld_cycle = cbd_dv;
         sampler_mem_dv_pre = cbd_dv;
+        // In masked mode cbd_data is a function of share 0 only and unused.
         for (int coeff = 0; coeff < COEFF_PER_CLK; coeff++) begin
-          sampler_mem_data_pre[coeff][MLKEM_Q_WIDTH-1:0] = cbd_data[coeff];
+          sampler_mem_data_pre[coeff][MLKEM_Q_WIDTH-1:0] = cbd_masked_q ? '0 : cbd_data[coeff];
         end
         sampler_mem_addr_pre = dest_addr;
         sampler_done = (coeff_cnt == (ABR_COEFF_CNT/4));
@@ -337,10 +352,12 @@ always_ff @(posedge clk or negedge rst_b) begin
   end
 end
 
-always_comb splitter_en = sampler_mem_dv_pre & split_en_i;
+// The masked CBD bank produces shares itself and owns the full mask
+// randomness word, so the splitter stays idle while it is active.
+always_comb splitter_en = sampler_mem_dv_pre & split_en_i & ~cbd_masked_q;
 
 always_comb sampler_busy_o = sampler_start_i | (sampler_fsm_ps != ABR_SAMPLER_IDLE) |
-                             (splitter_en | splitter_ready);
+                             (splitter_en | splitter_ready) | (|cbd_m_v);
 
 //State logic
 always_comb begin : sampler_fsm_out_comb
@@ -455,12 +472,21 @@ end
 
 generate
   if (Sha3EnMasking) begin : gen_sha3_masking_recombine
-  //simple recombine
+  // Recombine for the unmasked samplers and hash outputs. While the masked
+  // CBD bank is active, share 1 is gated off by a registered public enable,
+  // so the XOR output (and the shared PISO) carries share 0 only.
+  // A zeroize or reset clears cbd_masked_q on the same edge as the Keccak
+  // state, so the gate is held closed for one more cycle by cbd_s1_block_q
+  // (set by reset). Share 1 is therefore never released while it still holds
+  // the state of a masked CBD op. Keep the AND ahead of the XOR.
+  logic [abr_sha3_pkg::StateW-1:0] sha3_state_s1_gated;
+  always_comb sha3_state_s1_gated = sha3_state_o[1] & {abr_sha3_pkg::StateW{~(cbd_masked_q | cbd_s1_block_q)}};
+
   abr_prim_xor2 #(
     .Width (abr_sha3_pkg::StateW)
   ) u_abr_prim_xor_sha3_state (
     .in0_i (sha3_state_o[0]),
-    .in1_i (sha3_state_o[1]),
+    .in1_i (sha3_state_s1_gated),
     .out_o (sha3_state)
   );
   end else begin
@@ -738,6 +764,193 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
   .data_o(cbd_data)
   );
 
+  // --- Masked CBD bank ---
+  // Share-1 PISO in lockstep with abr_piso_inst (same buffer width, rates,
+  // valid/hold), fed from Keccak share 1; four masked CBD lanes; one fresh
+  // value in [0, q) per Boolean-to-arithmetic conversion. Latency 3.
+  logic [CBD_PISO_OUTPUT_RATE-1:0]                    cbd_s0_bits, cbd_s1_bits;
+  logic                                               cbd_m_in_valid;
+  logic [CBD_NUM_SAMPLERS-1:0][MLKEM_Q_WIDTH-1:0]     cbd_m_s0, cbd_m_s1;
+  logic [CBD_NUM_SAMPLERS-1:0]                        cbd_m_lane_valid;
+  logic [ABR_MEM_ADDR_WIDTH-1:0]                      cbd_m_addr_d3;
+
+  generate
+    if (MaskedCbd) begin : g_masked_cbd
+      logic                            piso_s1_valid, piso_s1_hold;
+      logic [CBD_PISO_OUTPUT_RATE-1:0] piso_s1_data;
+      logic [CBD_MASK_RAND_W-1:0]      cbd_rand_gated;
+      logic [CBD_MASK_RAND_N*MLKEM_Q_WIDTH-1:0] cbd_r;
+      logic [ABR_MEM_ADDR_WIDTH-1:0]   addr_d1, addr_d2, addr_d3;
+
+      always_ff @(posedge clk or negedge rst_b) begin
+        if (!rst_b)       cbd_masked_q <= 1'b0;
+        else if (zeroize) cbd_masked_q <= 1'b0;
+        else              cbd_masked_q <= (sampler_mode_i == ABR_CBD_SAMPLER) & split_en_i;
+      end
+
+      // No zeroize branch: on a zeroize this still holds the gate closed in
+      // the cycle after cbd_masked_q clears, while the Keccak state clears.
+      always_ff @(posedge clk or negedge rst_b) begin
+        if (!rst_b) cbd_s1_block_q <= 1'b1;
+        else        cbd_s1_block_q <= cbd_masked_q;
+      end
+
+      abr_piso_multi #(
+        .NUM_MODES(2),
+        .PISO_BUFFER_W(REJS_PISO_BUFFER_W),
+        .PISO_ACT_INPUT_RATE(CBD_PISO_INPUT_RATE),
+        .PISO_ACT_OUTPUT_RATE(CBD_PISO_OUTPUT_RATE),
+        .INPUT_RATES('{CBD_PISO_INPUT_RATE, CBD_PISO_INPUT_RATE}),
+        .OUTPUT_RATES('{CBD_PISO_OUTPUT_RATE, CBD_PISO_OUTPUT_RATE})
+      ) u_piso_s1 (
+        .clk(clk),
+        .rst_b(rst_b),
+        .zeroize(zeroize_piso | ~cbd_masked_q),
+        .mode(1'b0),
+        .valid_i(sha3_piso_dv & cbd_masked_q),
+        .hold_o(piso_s1_hold),
+        .data_i(sha3_state_o[1][CBD_PISO_INPUT_RATE-1:0]),
+        .valid_o(piso_s1_valid),
+        .hold_i(piso_hold),
+        .data_o(piso_s1_data)
+      );
+
+      // cbd_dv already excludes the sampler_done cycle (zeroize_cbd), in which
+      // the PISO still presents a 65th chunk that must not be converted.
+      always_comb cbd_m_in_valid = cbd_dv & cbd_masked_q;
+      always_comb cbd_s0_bits    = cbd_piso_data & {CBD_PISO_OUTPUT_RATE{cbd_masked_q}};
+      always_comb cbd_s1_bits    = piso_s1_data;
+      always_comb cbd_rand_gated = cbd_rand_i & {CBD_MASK_RAND_W{cbd_masked_q}};
+
+      abr_mlkem_rand_modq #(
+        .Q (MLKEM_Q),
+        .QW(MLKEM_Q_WIDTH),
+        .K (CBD_MASK_RAND_K),
+        .N (CBD_MASK_RAND_N)
+      ) u_cbd_rand_modq (
+        .clk_i    (clk),
+        .rst_b    (rst_b),
+        .zeroize_i(zeroize),
+        .rnd_i    (cbd_rand_gated),
+        .r_o      (cbd_r)
+      );
+
+      for (genvar l = 0; l < CBD_NUM_SAMPLERS; l++) begin : g_lane
+        abr_mlkem_masked_cbd_lane #(
+          .Q  (MLKEM_Q),
+          .QW (MLKEM_Q_WIDTH),
+          .ETA(MLKEM_ETA)
+        ) u_lane (
+          .clk_i       (clk),
+          .rst_b       (rst_b),
+          .zeroize_i   (zeroize),
+          .valid_i     (cbd_m_in_valid),
+          .mode_msg_i  (1'b0),
+          .b_s0_i      (cbd_s0_bits[l*CBD_SAMPLE_W +: CBD_SAMPLE_W]),
+          .b_s1_i      (cbd_s1_bits[l*CBD_SAMPLE_W +: CBD_SAMPLE_W]),
+          .rnd_i       (cbd_r[l*CBD_SAMPLE_W*MLKEM_Q_WIDTH +: CBD_SAMPLE_W*MLKEM_Q_WIDTH]),
+          .msg_valid_o (),
+          .msg_s0_o    (),
+          .msg_s1_o    (),
+          .coef_valid_o(cbd_m_lane_valid[l]),
+          .coef_s0_o   (cbd_m_s0[l]),
+          .coef_s1_o   (cbd_m_s1[l])
+        );
+      end
+
+      always_ff @(posedge clk or negedge rst_b) begin
+        if (!rst_b) begin
+          cbd_m_v <= '0;
+          addr_d1 <= '0;
+          addr_d2 <= '0;
+          addr_d3 <= '0;
+        end else if (zeroize) begin
+          cbd_m_v <= '0;
+          addr_d1 <= '0;
+          addr_d2 <= '0;
+          addr_d3 <= '0;
+        end else begin
+          cbd_m_v <= {cbd_m_v[1:0], cbd_m_in_valid};
+          addr_d1 <= sampler_mem_addr_pre;
+          addr_d2 <= addr_d1;
+          addr_d3 <= addr_d2;
+        end
+      end
+      always_comb cbd_m_addr_d3 = addr_d3;
+      always_comb cbd_m_active  = cbd_masked_q | (|cbd_m_v);
+
+      // The two PISOs move in lockstep (identical public control).
+      `ABR_ASSERT(MaskedCbdPisoLockstep_A,
+          cbd_masked_q |-> (piso_s1_valid == piso_dv) && (piso_s1_hold == sha3_state_hold), clk, !rst_b)
+      // No recombined Keccak state while the bank is active or the gate is held.
+      `ABR_ASSERT(MaskedCbdNoRecombine_A,
+          (cbd_masked_q | cbd_s1_block_q) |-> (sha3_state == sha3_state_o[0]), clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdLaneValid_A, cbd_m_lane_valid == {CBD_NUM_SAMPLERS{cbd_m_v[2]}}, clk, !rst_b)
+      // Every CBD sample of a masked op goes through the bank.
+      `ABR_ASSERT(MaskedCbdOnly_A, cbd_dv & split_en_i |-> cbd_masked_q, clk, !rst_b)
+      `ABR_ASSERT_NEVER(MaskedCbdSplitterIdle_A, cbd_m_active & (splitter_en | splitter_ready), clk, !rst_b)
+      // Share 1 is only recombined again once the Keccak state of the masked
+      // op has been cleared (zeroize_sha3 at sampler_done, or zeroize), both
+      // in the cycle the gate opens and in the cycle before, and the gating is
+      // in place before any masked state exists.
+      `ABR_ASSERT(MaskedCbdS1ClearOnExit_A,
+          $fell(cbd_masked_q | cbd_s1_block_q) |-> ($past(sha3_state_o[1]) == '0) && (sha3_state_o[1] == '0),
+          clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdS1ClearOnEntry_A, $rose(cbd_masked_q) |-> ($past(sha3_state_o[1]) == '0), clk, !rst_b)
+      // While the bank is active, the per-conversion randomness is fresh every
+      // cycle (16 values mod q, ~187 bits; false-fire probability ~2^-187 for a
+      // uniform source).
+      `ABR_ASSERT(MaskedCbdRandFresh_A,
+          cbd_m_in_valid && $past(cbd_m_in_valid) |-> (cbd_r != $past(cbd_r)), clk, !rst_b)
+      // While the bank owns the output mux no other sampler mode produces data.
+      `ABR_ASSERT_NEVER(MaskedCbdOutputOwner_A,
+          cbd_m_active & sampler_mem_dv_pre & ~((sampler_mode_i == ABR_CBD_SAMPLER) & cbd_masked_q), clk, !rst_b)
+      // The bank converts exactly the 64 accepted CBD chunks of an op, written
+      // to consecutive addresses starting at the op's destination base.
+`ifndef SYNTHESIS
+      logic [$clog2(ABR_COEFF_CNT/4):0] sva_cbd_m_cnt;
+      logic [ABR_MEM_ADDR_WIDTH-1:0]    sva_cbd_m_base;
+      always_ff @(posedge clk or negedge rst_b) begin
+        if (!rst_b) begin
+          sva_cbd_m_cnt  <= '0;
+          sva_cbd_m_base <= '0;
+        end else if (sampler_start_i) begin
+          sva_cbd_m_cnt  <= '0;
+          sva_cbd_m_base <= dest_base_addr_i;
+        end else if (cbd_m_in_valid) begin
+          sva_cbd_m_cnt  <= sva_cbd_m_cnt + 1'b1;
+        end
+      end
+      `ABR_ASSERT(MaskedCbdInValidEqDv_A, cbd_masked_q |-> (cbd_m_in_valid == cbd_dv), clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdInBounds_A,
+          cbd_m_in_valid |-> (sva_cbd_m_cnt < (ABR_COEFF_CNT/4)) &&
+                             (sampler_mem_addr_pre == sva_cbd_m_base + sva_cbd_m_cnt), clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdCount_A,
+          cbd_masked_q & (sampler_mode_i == ABR_CBD_SAMPLER) & sampler_done |-> (sva_cbd_m_cnt == (ABR_COEFF_CNT/4)),
+          clk, !rst_b)
+`endif
+      // Antecedent reachability for the properties above.
+      `ABR_COVER(MaskedCbdDone_C, cbd_masked_q & (sampler_mode_i == ABR_CBD_SAMPLER) & sampler_done, clk, !rst_b)
+      `ABR_COVER(MaskedCbdEntry_C, $rose(cbd_masked_q), clk, !rst_b)
+      `ABR_COVER(MaskedCbdExit_C, $fell(cbd_masked_q), clk, !rst_b)
+      // Zeroize while the masked Keccak state is live (aborted masked CBD op).
+      `ABR_COVER(MaskedCbdLiveAbort_C, zeroize & cbd_masked_q & (|sha3_state_o[1]), clk, !rst_b)
+      `ABR_COVER(MaskedCbdConvBackToBack_C, cbd_m_in_valid && $past(cbd_m_in_valid), clk, !rst_b)
+    end else begin : g_no_masked_cbd
+      always_comb cbd_masked_q     = 1'b0;
+      always_comb cbd_s1_block_q   = 1'b0;
+      always_comb cbd_m_v          = '0;
+      always_comb cbd_m_active     = 1'b0;
+      always_comb cbd_m_in_valid   = 1'b0;
+      always_comb cbd_s0_bits      = '0;
+      always_comb cbd_s1_bits      = '0;
+      always_comb cbd_m_s0         = '0;
+      always_comb cbd_m_s1         = '0;
+      always_comb cbd_m_lane_valid = '0;
+      always_comb cbd_m_addr_d3    = '0;
+    end
+  endgenerate
+
   // --- Arithmetic share splitter ---
   // Splits sampler memory writes into share0 (random) and share1 (data - random mod q).
   // 2-cycle latency; address and write-enable are delayed to align.
@@ -775,9 +988,16 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
     end
   end
 
-  // Output mux: split path or bypass
+  // Output mux: masked CBD bank, split path or bypass
   always_comb begin
-    if (split_en_i) begin
+    if (cbd_m_active) begin
+      sampler_mem_dv_o      = cbd_m_v[2];
+      sampler_mem_data_o[0] = '0;
+      for (int coeff = 0; coeff < COEFF_PER_CLK; coeff++) begin
+        sampler_mem_data_o[0][coeff*MLDSA_Q_WIDTH +: MLKEM_Q_WIDTH] = cbd_m_s0[coeff];
+      end
+      sampler_mem_addr_o    = cbd_m_addr_d3;
+    end else if (split_en_i) begin
       sampler_mem_dv_o     = splitter_ready;
       sampler_mem_data_o[0] = splitter_share0;
       sampler_mem_addr_o   = split_addr_d2;
@@ -791,7 +1011,14 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
   // share[1] output — present only when masking is enabled.
   generate if (ABR_NUM_NTT > 1) begin : g_sampler_share1_out
     always_comb begin
-      sampler_mem_data_o[1] = split_en_i ? splitter_share1 : sampler_mem_data_pre;
+      if (cbd_m_active) begin
+        sampler_mem_data_o[1] = '0;
+        for (int coeff = 0; coeff < COEFF_PER_CLK; coeff++) begin
+          sampler_mem_data_o[1][coeff*MLDSA_Q_WIDTH +: MLKEM_Q_WIDTH] = cbd_m_s1[coeff];
+        end
+      end else begin
+        sampler_mem_data_o[1] = split_en_i ? splitter_share1 : sampler_mem_data_pre;
+      end
     end
   end endgenerate
 

@@ -73,6 +73,7 @@ package mldsa_tests_pkg;
    `include "src/ML_KEM_randomized_keygen_decap_test.svh"
    `include "src/ML_KEM_randomized_all_test.svh"
    `include "src/ML_KEM_decaps_reject_test.svh"
+   `include "src/ML_KEM_cbd_zeroize_test.svh"
    `include "src/ML_KEM_overwrite_test.svh"
 
   // pragma uvmf custom package_item_additional begin
