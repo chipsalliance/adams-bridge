@@ -210,6 +210,29 @@ import kv_defines_pkg::*;
   end
   // pragma uvmf custom perf_monitor end
 
+  // pragma uvmf custom cbd_abort_monitor begin
+  // Observation only, for ML_KEM_cbd_zeroize_sequence. ev_cbd_live fires when
+  // the Keccak state of a CBD sampling op becomes valid; ev_cbd_live_abort
+  // fires when a zeroize arrives while it is valid.
+  uvm_event ev_cbd_live;
+  uvm_event ev_cbd_live_abort;
+  logic     cbd_live_prev = 1'b0;
+
+  initial begin
+    ev_cbd_live       = uvm_event_pool::get_global("ev_cbd_live");
+    ev_cbd_live_abort = uvm_event_pool::get_global("ev_cbd_live_abort");
+  end
+
+  always @(posedge clk) begin : abr_cbd_abort_monitor
+    automatic logic cbd_live = rst &&
+        (dut.sampler_top_inst.sampler_mode_i == abr_sampler_pkg::ABR_CBD_SAMPLER) &&
+        dut.sampler_top_inst.sha3_state_dv;
+    if (cbd_live & ~cbd_live_prev) ev_cbd_live.trigger();
+    if (cbd_live & dut.sampler_top_inst.zeroize) ev_cbd_live_abort.trigger();
+    cbd_live_prev = cbd_live;
+  end
+  // pragma uvmf custom cbd_abort_monitor end
+
   initial begin
     import uvm_pkg::uvm_config_db;
   end
