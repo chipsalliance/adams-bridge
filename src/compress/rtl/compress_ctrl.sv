@@ -68,7 +68,7 @@ module compress_ctrl
         endcase
     end
     
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             mem_rd_pace <= '0;
         else if (zeroize)
@@ -85,7 +85,7 @@ module compress_ctrl
     //Increment read address
     always_comb mem_rd_addr_nxt = mem_rd_addr + 'h1;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_rd_addr <= '0;
         end
@@ -114,7 +114,7 @@ module compress_ctrl
         arc_CMP_RD_MEM_CMD_RD_IDLE = (read_fsm_state_ps == CMP_RD_MEM) & mem_rd_pace[0] & last_poly_last_addr_rd;
     end
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             read_fsm_state_ps <= CMP_RD_IDLE;
         else if (zeroize)

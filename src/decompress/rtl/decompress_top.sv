@@ -72,7 +72,7 @@ module decompress_top
 
     always_comb decompress_done_int = decompress_busy & write_done;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             decompress_busy <= '0;
         end
@@ -178,7 +178,7 @@ module decompress_top
 
 
     //Compute API read address
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             api_rd_addr <= '0;
         end
@@ -194,7 +194,7 @@ module decompress_top
     end
 
     //Compute API read pace
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_rd_pace <= '0;
         end
@@ -262,7 +262,7 @@ module decompress_top
     // 2-stage delay for write request to align with splitter output (split mode only)
     mem_if_t mem_wr_req_d1, mem_wr_req_d2;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_wr_req_d1.rd_wr_en <= RW_IDLE;
             mem_wr_req_d2.rd_wr_en <= RW_IDLE;
@@ -307,7 +307,7 @@ module decompress_top
 
     // Done signal: delay by 2 cycles when splitting to match splitter write latency
     logic [1:0] done_pipe;
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)        done_pipe <= '0;
         else if (zeroize)    done_pipe <= '0;
         else                 done_pipe <= {done_pipe[0], decompress_done_int};

@@ -51,7 +51,7 @@ module decompose_usehint
     logic hint_reg;
 
     //Delay flops
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             w0_reg <= 'h0;
             w1_reg <= 'h0;
@@ -106,7 +106,7 @@ module decompose_usehint
     assign w1_plus_one  = w1_plus_one_ext[3:0];
     assign w1_minus_one = w1_minus_one_ext[3:0];
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             ready <= 'b0;
         else if (zeroize)
