@@ -63,7 +63,7 @@ logic pwo_mode;
 
 //w delay flops
 //Flop the twiddle factor 3x to correctly pass in values to the 2nd set of bf units
-always_ff @(posedge clk or negedge reset_n) begin
+always_ff @(posedge clk) begin
     if (!reset_n) begin
         mldsa_w10_reg <= 'h0;
         mldsa_w11_reg <= 'h0;
@@ -179,7 +179,7 @@ logic [NTT_REG_SIZE-1:0] u20_int, v20_int, u21_int, v21_int;
 logic [MLKEM_BF_STAGE1_LATENCY-1:0][NTT_REG_SIZE-1:0] u10_reg, u11_reg;
 logic [MLKEM_BF_STAGE1_LATENCY-1:0][NTT_REG_SIZE-1:0] v10_reg, v11_reg;
 
-always_ff @(posedge clk or negedge reset_n) begin
+always_ff @(posedge clk) begin
     if (!reset_n) begin
         u10_reg <= '0;
         u11_reg <= '0;
@@ -345,7 +345,7 @@ end
 
     logic [BF_LATENCY-1:0] ready_reg;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             ready_reg <= 'b0;
         else if (zeroize)

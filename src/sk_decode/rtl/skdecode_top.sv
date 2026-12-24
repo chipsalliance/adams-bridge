@@ -87,7 +87,7 @@ module skdecode_top
     logic skdecode_done_int;
 
     //IO flops (bypass path — 1-stage delay)
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_a_wr_req_reg.rd_wr_en   <= RW_IDLE;
             mem_b_wr_req_reg.rd_wr_en   <= RW_IDLE;
@@ -118,7 +118,7 @@ module skdecode_top
     always_comb s1s2_keymem_b_valid = s1s2_enable & keymem_rd_data_valid[1];
 
     //Data flop with enable to sync with buf full
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             keymem_rd_data_reg <= '0;
         end
@@ -134,7 +134,7 @@ module skdecode_top
     end
 
     //latch the error indication and assert to controller on done
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             s1s2_error <= '0;
         end
@@ -195,7 +195,7 @@ module skdecode_top
     mem_if_t mem_a_wr_req_d1, mem_a_wr_req_d2;
     mem_if_t mem_b_wr_req_d1, mem_b_wr_req_d2;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_a_wr_req_d1.rd_wr_en <= RW_IDLE;
             mem_a_wr_req_d2.rd_wr_en <= RW_IDLE;
@@ -227,7 +227,7 @@ module skdecode_top
     // Splitter pipeline tracker — delays skdecode_done by 1 extra cycle
     // to let the split pipeline drain (2-stage vs 1-stage output flop)
     logic [1:0] split_pipe_active;
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)        split_pipe_active <= '0;
         else if (zeroize)    split_pipe_active <= '0;
         else                 split_pipe_active <= {split_pipe_active[0], (wr_valid_a | wr_valid_b) & split_en_i};
