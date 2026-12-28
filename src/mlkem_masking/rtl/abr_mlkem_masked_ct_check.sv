@@ -381,21 +381,20 @@ module abr_mlkem_masked_ct_check #(
   `ABR_ASSERT(CtRandFresh_A, busy_o && $past(busy_o) |-> (rnd != $past(rnd)), clk_i, !rst_b || zeroize_i)
   // Unmasked reference over the same beat/code pairing: each popped beat is
   // recombined, compressed (FIPS 203 Compress_d) and compared with the code
-  // bits read directly from the code buffer. Independent of the interval
-  // bounds, lanes and accumulator; shares the FIFO/unpacker pairing.
-  function automatic logic ref_beat_ok(input logic [LANES*QW-1:0] s0,
-                                       input logic [LANES*QW-1:0] s1,
-                                       input logic [CB_W-1:0]     cb,
-                                       input logic                is_u);
-    logic ok;
+  // bits read directly from the code buffer, lane by lane. Independent of the
+  // interval bounds, lanes and accumulator; shares the FIFO/unpacker pairing.
+  function automatic logic [LANES-1:0] ref_lane_match(input logic [LANES*QW-1:0] s0,
+                                                      input logic [LANES*QW-1:0] s1,
+                                                      input logic [CB_W-1:0]     cb,
+                                                      input logic                is_u);
+    logic [LANES-1:0] ok;
     int unsigned a, d, c, x;
-    ok = 1'b1;
     d  = is_u ? DU : DV;
     for (int l = 0; l < LANES; l++) begin
       a = (32'(s0[l*QW +: QW]) + 32'(s1[l*QW +: QW])) % Q;
       c = (((a << (d + 1)) + Q) / (2*Q)) % (32'd1 << d);
       x = is_u ? 32'(cb[l*DU +: DU]) : 32'(cb[l*DV +: DV]);
-      ok &= (c == x);
+      ok[l] = (c == x);
     end
     return ok;
   endfunction
@@ -405,11 +404,42 @@ module abr_mlkem_masked_ct_check #(
       sva_ref_fail_q <= 1'b0;
     end else if (zeroize_i || eq_start) begin
       sva_ref_fail_q <= 1'b0;
-    end else if (pop && !ref_beat_ok(h_s0, h_s1, cb_q, d_is_u_q)) begin
+    end else if (pop && !(&ref_lane_match(h_s0, h_s1, cb_q, d_is_u_q))) begin
       sva_ref_fail_q <= 1'b1;
     end
   end
   `ABR_ASSERT(CtRefMatch_A, result_valid_o |-> ((eq_s0 ^ eq_s1) == !sva_ref_fail_q), clk_i, !rst_b || zeroize_i)
+  // Per-lane reference at the lane outputs. CtRefMatch_A only sees the AND
+  // over all lanes and beats, so a lane stuck at "equal" is invisible
+  // whenever another lane differs (dense rejects) or every lane is equal
+  // (accepts). Lane results return in issue order; the per-lane reference
+  // of each issued beat waits in a queue until its result returns.
+  logic [LANES-1:0] sva_lane_ref_q [2**IF_W];
+  logic [IF_W-1:0]  sva_lane_wr_q, sva_lane_rd_q;
+  logic [LANES-1:0] sva_lane_match;
+  assign sva_lane_match = m_s0 ^ m_s1;
+  always_ff @(posedge clk_i or negedge rst_b) begin
+    if (!rst_b) begin
+      sva_lane_wr_q <= '0;
+      sva_lane_rd_q <= '0;
+    end else if (zeroize_i) begin
+      sva_lane_wr_q <= '0;
+      sva_lane_rd_q <= '0;
+    end else begin
+      if (pop) begin
+        sva_lane_ref_q[sva_lane_wr_q] <= ref_lane_match(h_s0, h_s1, cb_q, d_is_u_q);
+        sva_lane_wr_q                 <= sva_lane_wr_q + 1'b1;
+      end
+      if (lane_v[0]) begin
+        sva_lane_rd_q <= sva_lane_rd_q + 1'b1;
+      end
+    end
+  end
+  `ABR_ASSERT(CtLaneKnown_A, lane_v[0] |-> !$isunknown({m_s0, m_s1}), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtLaneRefPending_A, lane_v[0] |-> (sva_lane_wr_q != sva_lane_rd_q), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtLaneRefMatch_A, lane_v[0] |-> (sva_lane_match == sva_lane_ref_q[sva_lane_rd_q]), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtLaneRefDone_A, result_valid_o |-> (sva_lane_wr_q == sva_lane_rd_q), clk_i, !rst_b || zeroize_i)
+  `ABR_COVER(CtLaneMixed_C, lane_v[0] && (sva_lane_match != '0) && (sva_lane_match != '1), clk_i, !rst_b)
   `ABR_COVER(CtResult_C, result_valid_o, clk_i, !rst_b)
   `ABR_COVER(CtResultEq_C, result_valid_o && (eq_s0 ^ eq_s1), clk_i, !rst_b)
   `ABR_COVER(CtResultNe_C, result_valid_o && !(eq_s0 ^ eq_s1), clk_i, !rst_b)
