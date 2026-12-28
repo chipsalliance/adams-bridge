@@ -153,8 +153,20 @@ The DOM AND gates in the equality accumulator and the key selector use the
 `abr_prim_*` wrappers described above, but most share registers of these
 gadgets are ordinary inferred flops. A `size_only` constraint on the
 `u__size_only__` cells therefore does not protect them on its own. Integrators shall configure synthesis so that, for every module named
-`abr_mlkem_mask*` or `abr_mlkem_masked_*` and for the masked-mu and CBD logic
-in `abr_sampler_top`:
+`abr_mlkem_mask*` or `abr_mlkem_masked_*`, for the masked-mu and CBD logic
+in `abr_sampler_top`, and for the share registers and share-1 gating outside
+these modules:
+
+*   `abr_top`: share 1 of the decoded message (`msg_s1_q`) and its gate into
+    the masked mu;
+*   `abr_ctrl`: share 1 of `r` and `K'` (`mlkem_kr_s1`), the ciphertext-check
+    result shares (`mlkem_eq_s0_q`, `mlkem_eq_s1_q`) and the key-selector
+    inputs (`ksel_*`);
+*   `abr_sampler_top`: the share-1 gates in front of the XOR that recombines
+    the Keccak state (`cbd_s1_block_q`, `state_shared_q`, `kr_s1_block_q`);
+    each gate must stay an AND in front of the XOR;
+
+the following hold:
 
 *   every register is preserved: no retiming, no register merging or
     duplication, and no moving of logic across register boundaries;

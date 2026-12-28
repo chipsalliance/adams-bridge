@@ -40,9 +40,12 @@ in the Integration Specification.
 While a masked CBD op runs, `abr_sampler_top.sv` AND-gates share 1 of the
 Keccak state in front of the XOR that recombines the shares.
 `cbd_s1_block_q` keeps the gate closed for one more cycle, so the state is
-cleared before the gate opens, also on a zeroize or reset. Synthesis must keep
-the AND in front of the XOR (never `g ? s0 : s0 ^ s1`), and must keep
-`cbd_s1_block_q` as its own register (no merging or retiming).
+cleared before the gate opens, also on a zeroize or reset. The same gate is
+closed while a shared digest (G -> K', r, or the decapsulation J) is valid
+(`state_shared_q`), with `kr_s1_block_q` holding it closed for one more
+cycle. Synthesis must keep the AND in front of the XOR (never
+`g ? s0 : s0 ^ s1`), and must keep `cbd_s1_block_q`, `state_shared_q` and
+`kr_s1_block_q` as their own registers (no merging or retiming).
 
 The mask PRNG must be seeded before a masked CBD op (`MaskPrngReadyOnCbd_A`)
 and stay ready while the decapsulation ciphertext check is busy
@@ -134,10 +137,15 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
   netlist.
 - The share-1 gate in front of the recombining XOR in `abr_sampler_top.sv`
   is not part of the probing model. Its assertions
-  (`MaskedCbdNoRecombine_A`, `MaskedCbdS1ClearOnExit_A`) check it in every
-  UVM test, and `ML_KEM_cbd_zeroize_test` zeroizes during masked CBD ops,
-  including in cycles in which share 1 of the Keccak state is valid, so that
-  the abort path is exercised (cover `MaskedCbdLiveAbort_C`).
+  (`MaskedCbdNoRecombine_A`, `MaskedCbdS1ClearOnExit_A`, and for shared
+  digests `KrNoRecombine_A`, `KrS1ClearOnEntry_A`, `KrS1ClearOnExit_A`,
+  `KrS1OutGated_A`) check it in every UVM test, and
+  `ML_KEM_cbd_zeroize_test` zeroizes during masked CBD ops, including in
+  cycles in which share 1 of the Keccak state is valid, so that the abort
+  path is exercised (cover `MaskedCbdLiveAbort_C`). With
+  `MASKING_EN = 1` and `SHA3_MASKING_EN = 1` it also zeroizes encapsulation,
+  decapsulation and keygen-decapsulation while a shared digest is valid
+  (cover `KrLiveAbort_C`).
 
 ```bash
 export ADAMSBRIDGE_ROOT=<repo>

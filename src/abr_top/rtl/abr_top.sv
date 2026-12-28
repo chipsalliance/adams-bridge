@@ -1299,7 +1299,9 @@ end
 // Slices: [95:0] -> sampler, decompress and skdecode share a;
 //         [191:96] -> skdecode share b;
 //         [383:0] -> masked CBD bank in the sampler (exclusive with all splitters);
-//         low bits -> masked ciphertext comparison and message decode (exclusive).
+//         low bits -> masked ciphertext comparison and message decode,
+//         [MU_RAND_W-1:0] (= [95:0]) -> masked mu, [255:0] -> key selector;
+//         each exclusive with every other consumer (MaskPrng*Exclusive_A).
 generate
   if (MASKING_EN) begin : gen_mask_prng
     abr_mlkem_mask_prng #(
