@@ -18,7 +18,8 @@
 // --------
 // Self-checking testbench for abr_mlkem_masked_eq_acc (LANES = 4).
 // Each trial: start_i, N valid beats with random bubbles (junk match data
-// during bubbles), finish_i 1..3 cycles after the last beat. Expected
+// during bubbles), finish_i sampled 1..3 cycles after the last beat (1 is
+// the spacing abr_mlkem_masked_ct_check uses). Expected
 //   eq = (N == exp_count) && AND of all lane matches of all valid beats.
 // Trial types: all match, single mismatch, sparse mismatches, random
 // matches, count mismatch. N in 1..40, 2..3 and 320 (ML-KEM-1024
@@ -196,8 +197,9 @@ module tb_abr_mlkem_masked_eq_acc;
       end
       step_expect_idle("beats");
     end
-    // gap of 1..3 cycles, then finish
-    repeat ($urandom_range(1, 3)) begin
+    // gap of 0..2 idle cycles, then finish (0 = finish sampled on the cycle
+    // after the last beat, as abr_mlkem_masked_ct_check drives it)
+    repeat ($urandom_range(0, 2)) begin
       idle_junk();
       step_expect_idle("gap");
     end
