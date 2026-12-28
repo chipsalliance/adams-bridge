@@ -1,0 +1,6 @@
+---
+plusargs:
+  - '+UVM_TESTNAME=ML_KEM_cbd_zeroize_test'
+testname: ML_KEM_cbd_zeroize_test
+parameters:
+  dilithium_command: "test_dilithium5"

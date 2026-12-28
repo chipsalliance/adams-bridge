@@ -26,6 +26,7 @@ requires:
   - sample_in_ball
   - cbd_sampler
   - abr_sha3
+  - abr_mlkem_mask_cbd
 targets:
   rtl:
     directories: [$COMPILE_ROOT/rtl]
