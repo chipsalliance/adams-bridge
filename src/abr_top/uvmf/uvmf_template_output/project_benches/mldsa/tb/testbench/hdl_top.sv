@@ -290,6 +290,11 @@ import kv_defines_pkg::*;
       ev_kr_abort_arm.reset();
     end
   end
+
+  // Shared digests exist only with MASKING_EN = 1 and SHA3_MASKING_EN = 1;
+  // ML_KEM_cbd_zeroize_sequence skips its shared-digest phase otherwise.
+  initial uvm_pkg::uvm_config_db#(bit)::set(null, "*", "mlkem_kr_shared_en",
+                                            bit'(dut.MASKING_EN && dut.SHA3_MASKING_EN));
   // pragma uvmf custom cbd_abort_monitor end
 
   initial begin
