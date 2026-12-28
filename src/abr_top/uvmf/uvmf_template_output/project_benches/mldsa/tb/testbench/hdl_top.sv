@@ -127,7 +127,7 @@ import kv_defines_pkg::*;
     .abr_memory_export
   );
 
-  // Zero unless ML_KEM_cbd_zeroize_sequence arms the CBD abort driver below.
+  // Zero unless ML_KEM_cbd_zeroize_sequence arms one of the abort drivers below.
   logic cbd_abort_sw = 1'b0;
 
   // DUT
@@ -250,6 +250,31 @@ import kv_defines_pkg::*;
                             dut.sampler_top_inst.zeroize);
   end
 
+  // The same for a shared digest (masked ML-KEM G -> K', r, and the decaps J),
+  // whose share 1 leaves the sampler separately: it is live while
+  // state_shared_i is set and the Keccak state is valid. ev_kr_live fires when
+  // one becomes live, ev_kr_live_abort when a zeroize arrives while one is live,
+  // and while ev_kr_abort_arm is on the driver below zeroizes the DUT in the
+  // next such cycle.
+  uvm_event ev_kr_live;
+  uvm_event ev_kr_live_abort;
+  uvm_event ev_kr_abort_arm;
+  logic     kr_live_q = 1'b0;
+
+  initial begin
+    ev_kr_live       = uvm_event_pool::get_global("ev_kr_live");
+    ev_kr_live_abort = uvm_event_pool::get_global("ev_kr_live_abort");
+    ev_kr_abort_arm  = uvm_event_pool::get_global("ev_kr_abort_arm");
+  end
+
+  always @(posedge clk) begin : abr_kr_abort_monitor
+    automatic logic kr_live = rst && dut.sampler_top_inst.state_shared_i &&
+                              dut.sampler_top_inst.sha3_state_dv;
+    if (kr_live && !kr_live_q) ev_kr_live.trigger();
+    if (kr_live && dut.sampler_top_inst.zeroize) ev_kr_live_abort.trigger();
+    kr_live_q = kr_live && !dut.sampler_top_inst.zeroize;
+  end
+
   // Driven on the falling edge, so the zeroize is sampled on the next rising
   // edge together with the valid Keccak state; one cycle per arm.
   always @(negedge clk) begin : abr_cbd_abort_driver
@@ -259,6 +284,10 @@ import kv_defines_pkg::*;
         !dut.sampler_top_inst.sampler_start_i && dut.sampler_top_inst.sha3_state_dv) begin
       cbd_abort_sw = 1'b1;
       ev_cbd_abort_arm.reset();
+    end else if (ev_kr_abort_arm != null && ev_kr_abort_arm.is_on() && rst &&
+                 dut.sampler_top_inst.state_shared_i && dut.sampler_top_inst.sha3_state_dv) begin
+      cbd_abort_sw = 1'b1;
+      ev_kr_abort_arm.reset();
     end
   end
   // pragma uvmf custom cbd_abort_monitor end

@@ -495,12 +495,15 @@ generate
   // Recombine for the unmasked samplers and hash outputs. While the masked
   // CBD bank is active, share 1 is gated off by a registered public enable,
   // so the XOR output (and the shared PISO) carries share 0 only.
-  // A zeroize or reset clears cbd_masked_q on the same edge as the Keccak
-  // state, so the gate is held closed for one more cycle by cbd_s1_block_q
-  // (set by reset). Share 1 is therefore never released while it still holds
-  // the state of a masked CBD op. Keep the AND ahead of the XOR.
+  // A zeroize or reset clears cbd_masked_q or state_shared_q on the same edge
+  // as the Keccak state, so the gate is held closed for one more cycle by
+  // cbd_s1_block_q or kr_s1_block_q (both set by reset). Share 1 is therefore
+  // never released while it still holds the state of a masked CBD op or a
+  // shared digest. Keep the AND ahead of the XOR.
+  logic                            kr_s1_block_q;
   logic [abr_sha3_pkg::StateW-1:0] sha3_state_s1_gated;
-  always_comb sha3_state_s1_gated = sha3_state_o[1] & {abr_sha3_pkg::StateW{~(cbd_masked_q | cbd_s1_block_q | state_shared_q)}};
+  always_comb sha3_state_s1_gated = sha3_state_o[1] &
+      {abr_sha3_pkg::StateW{~(cbd_masked_q | cbd_s1_block_q | state_shared_q | kr_s1_block_q)}};
 
   // Shared digest output: share 1 leaves separately, gated by the registered
   // public enable (the Keccak state output is zero until the digest is valid).
@@ -509,16 +512,26 @@ generate
     else if (zeroize) state_shared_q <= 1'b0;
     else              state_shared_q <= state_shared_i & sha3_masked_i;
   end
+  // No zeroize branch: on a zeroize this still holds the gate closed in the
+  // cycle after state_shared_q clears, while the Keccak state clears.
+  always_ff @(posedge clk or negedge rst_b) begin
+    if (!rst_b) kr_s1_block_q <= 1'b1;
+    else        kr_s1_block_q <= state_shared_q;
+  end
   always_comb sampler_state_s1_o = sha3_state_o[1][KR_S1_W-1:0] & {KR_S1_W{state_shared_q}};
 
-  `ABR_ASSERT(KrNoRecombine_A, state_shared_q |-> (sha3_state == sha3_state_o[0]), clk, !rst_b)
+  `ABR_ASSERT(KrNoRecombine_A, (state_shared_q | kr_s1_block_q) |-> (sha3_state == sha3_state_o[0]), clk, !rst_b)
   // The gate is in place before the digest exists and is released only after
-  // the state has been cleared.
+  // the state has been cleared, both in the cycle the gate opens and in the
+  // cycle before.
   `ABR_ASSERT(KrSharedOnDv_A, sha3_state_dv && state_shared_i |-> state_shared_q, clk, !rst_b)
   `ABR_ASSERT(KrS1ClearOnEntry_A, $rose(state_shared_q) |-> ($past(sha3_state_o[1]) == '0), clk, !rst_b)
-  `ABR_ASSERT(KrS1ClearOnExit_A, $fell(state_shared_q) |-> (sha3_state_o[1] == '0), clk, !rst_b)
+  `ABR_ASSERT(KrS1ClearOnExit_A,
+      $fell(state_shared_q | kr_s1_block_q) |-> ($past(sha3_state_o[1]) == '0) && (sha3_state_o[1] == '0),
+      clk, !rst_b)
   `ABR_ASSERT(KrS1OutGated_A, !state_shared_q |-> (sampler_state_s1_o == '0), clk, !rst_b)
   `ABR_COVER(KrSharedDv_C, sha3_state_dv && state_shared_q, clk, !rst_b)
+  `ABR_COVER(KrLiveAbort_C, zeroize & state_shared_q & (|sha3_state_o[1]), clk, !rst_b)
 
   abr_prim_xor2 #(
     .Width (abr_sha3_pkg::StateW)
