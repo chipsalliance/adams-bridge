@@ -38,11 +38,13 @@ cleared before the gate opens, also on a zeroize or reset. Synthesis must keep
 the AND in front of the XOR (never `g ? s0 : s0 ^ s1`), and must keep
 `cbd_s1_block_q` as its own register (no merging or retiming).
 
-The mask PRNG must be seeded before a masked CBD op (`MaskPrngReadyOnCbd_A`).
-An unseeded PRNG gives zero randomness, so the B2A outputs would not be
-masked. The ML-KEM sequences in `abr_seq.sv` seed it (`ABR_UOP_LFSR`) before
-the first masked CBD op. `abr_mlkem_rand_modq` registers its output, so the
-mapped mask lags the PRNG word by one cycle.
+The mask PRNG must be seeded before a masked CBD op (`MaskPrngReadyOnCbd_A`)
+and stay ready while the decapsulation ciphertext check is busy
+(`MaskPrngReadyOnCt_A`). An unseeded PRNG gives zero randomness, so the B2A
+outputs would not be masked and the ciphertext-check gadgets would combine
+unmasked shares. The ML-KEM sequences in `abr_seq.sv` seed it
+(`ABR_UOP_LFSR`) before the first masked CBD op. `abr_mlkem_rand_modq`
+registers its output, so the mapped mask lags the PRNG word by one cycle.
 
 ## Mask distribution
 
@@ -115,9 +117,13 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
   sharings, and its public parameters (B2A weight, CBD/MSG mode, interval
   bounds) may differ from the first. The B2A and the CBD lane register every
   cycle, so a bubble re-processes the held input sharing with fresh
-  randomness; this held-sharing case is also checked for both. The B2A is
-  checked exactly for q = 7, 13 and 61, the CBD lane exactly for q = 7 with
-  eta = 1, and all three by Monte Carlo, including q = 3329. A
+  randomness; this held-sharing case is also checked for both. In the
+  ciphertext check, a bubble instead feeds the interval lanes the public
+  sharing (0, 0); this case is not modelled and relies on every lane and
+  cell register being free-running, so that each bubble overwrites every
+  stage with a fresh resharing. The B2A is checked exactly for q = 7, 13
+  and 61, the CBD lane exactly for q = 7 with eta = 1, and all three by
+  Monte Carlo, including q = 3329. A
   stuck-randomness control (the second transaction reuses the randomness of
   the first) must leak with transition probes; for the B2A and the CBD lane
   it also passes without them, so the leak comes from the transitions. The

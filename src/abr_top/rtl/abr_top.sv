@@ -1932,6 +1932,11 @@ generate if (MASKING_EN) begin : g_ct_check
     $error("CT_RAND_W exceeds MASK_PRNG_W");
   end
 
+  // DU = 11 and DV = 5 below are the ML-KEM-1024 compression degrees.
+  if (MLKEM_K != 4) begin : gen_ct_k_check
+    $error("ct_check DU/DV assume ML-KEM-1024 (MLKEM_K = 4)");
+  end
+
   abr_mlkem_masked_ct_check #(
     .Q          (MLKEM_Q),
     .QW         (MLKEM_Q_WIDTH),
@@ -1943,7 +1948,10 @@ generate if (MASKING_EN) begin : g_ct_check
     .MODE_DU    (2'(compress_defines_pkg::compress11)),
     .MODE_DV    (2'(compress_defines_pkg::compress5)),
     .EXP_BEATS  ((MLKEM_K + 1) * (MLKEM_N / COEFF_PER_CLK)),
-    .FIFO_DEPTH (8)
+    // Share beats arrive one SRAM read ahead of their ciphertext codes; the
+    // peak occupancy is SRAM_LATENCY + 4 beats. Three spare entries, 8 at the
+    // default latency.
+    .FIFO_DEPTH (SRAM_LATENCY + 7)
   ) ct_check_inst (
     .clk_i          (clk),
     .rst_b          (rst_b),
