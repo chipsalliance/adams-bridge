@@ -680,6 +680,18 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic [SIG_C_REG_ADDR_W-1:0] api_sig_c_addr;
   logic [SIG_H_REG_ADDR_W-1:0] api_sig_h_addr;
   logic [ABR_REG_WIDTH-1:0] signature_reg_rdata;
+  //Active c~ / z / h region sizes in dwords, and the c~ byte count fed to the two
+  //SampleInBall absorbs. c~ is 2*lambda bits, so lambda/4 bytes: 32 / 48 / 64 for
+  //-44 / -65 / -87. The signature aperture is contiguous (c~ || z || h), matching
+  //the FIPS 204 byte stream and the pk/sk convention already used for keygen.
+  //Category 5 evaluates to 16 / 1120 / 21, i.e. the previous constants.
+  logic [SIG_ADDR_W-1:0] mldsa_ctilde_dwords;
+  logic [SIG_ADDR_W-1:0] mldsa_sig_z_dwords;
+  logic [SIG_ADDR_W-1:0] mldsa_sig_h_dwords;
+  logic [SIG_ADDR_W-1:0] mldsa_sig_z_base, mldsa_sig_h_base, mldsa_sig_dwords;
+  logic [ABR_OPR_WIDTH-1:0] mldsa_ctilde_bytes;
+  //Zero-extension mask for the c~ register. All ones at category 5.
+  logic [(SIGNATURE_C_NUM_DWORDS*32)-1:0] mldsa_ctilde_mask;
 
 //public key memory
   logic pubkey_ram_we, pubkey_ram_re;
@@ -689,6 +701,12 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic [PK_MEM_WSTROBE_W-1:0] pubkey_ram_wstrobe;
   logic api_pubkey_dec, api_pubkey_rho_dec;
   logic [SRAM_LATENCY:0] api_pubkey_re;
+  logic [SRAM_LATENCY:0] api_pubkey_reg_re;
+  //Active ML-DSA key sizes in dwords. pk = rho || ByteEncode10(t1) -> 8 + 80*k.
+  //sk = rho || K || tr || s1 || s2 || t0 -> 32 + 8*(l+k)*bitlen(2*eta) + 104*k.
+  //Category 5 evaluates to the previous constants (648 and 1224).
+  logic [PK_ADDR_W-1:0] mldsa_pk_dwords;
+  logic [12:0] mldsa_sk_dwords;
   logic api_pubkey_we;
   logic [PK_ADDR_W-1:0] api_pubkey_addr;
   mldsa_pubkey_mem_addr_t api_pubkey_mem_addr[SRAM_LATENCY:0];
@@ -829,7 +847,8 @@ always_comb kv_mlkem_seed_data_present = '0;
   
     for (int unsigned dword=0; dword < VERIFY_RES_NUM_DWORDS; dword++) begin 
       abr_reg_hwif_in.MLDSA_VERIFY_RES[dword].VERIFY_RES.we = set_verify_valid | mldsa_verify_res_we;
-      abr_reg_hwif_in.MLDSA_VERIFY_RES[dword].VERIFY_RES.next = set_verify_valid ? ~signature_reg.enc.c[dword] : sampler_state_data_i[dword*32 +: 32];
+      abr_reg_hwif_in.MLDSA_VERIFY_RES[dword].VERIFY_RES.next = mldsa_ctilde_mask[dword*32 +: 32] &
+                                                               (set_verify_valid ? ~signature_reg.enc.c[dword] : sampler_state_data_i[dword*32 +: 32]);
       abr_reg_hwif_in.MLDSA_VERIFY_RES[dword].VERIFY_RES.hwclr = zeroize;
     end
   
@@ -897,7 +916,8 @@ always_comb kv_mlkem_seed_data_present = '0;
     abr_reg_hwif_in.MLDSA_SIGNATURE.rd_data = api_sig_z_re[SRAM_LATENCY] ? sig_z_ram_rdata[api_sig_z_addr[SRAM_LATENCY].offset] : api_reg_rdata;
     abr_reg_hwif_in.MLDSA_PUBKEY.rd_ack = pubkey_rd_ack[SRAM_LATENCY];
     abr_reg_hwif_in.MLDSA_PUBKEY.wr_ack = abr_reg_hwif_out.MLDSA_PUBKEY.req &  abr_reg_hwif_out.MLDSA_PUBKEY.req_is_wr;
-    abr_reg_hwif_in.MLDSA_PUBKEY.rd_data = api_pubkey_re[SRAM_LATENCY] ? pubkey_ram_rdata[api_pubkey_mem_addr[SRAM_LATENCY].offset] : api_reg_rdata;
+    abr_reg_hwif_in.MLDSA_PUBKEY.rd_data = api_pubkey_re[SRAM_LATENCY]     ? pubkey_ram_rdata[api_pubkey_mem_addr[SRAM_LATENCY].offset] :
+                                           api_pubkey_reg_re[SRAM_LATENCY] ? api_reg_rdata : '0;
     //MLKEM
     abr_reg_hwif_in.MLKEM_CIPHERTEXT.rd_ack = ciphertext_rd_ack[SRAM_LATENCY];
     abr_reg_hwif_in.MLKEM_CIPHERTEXT.wr_ack = abr_reg_hwif_out.MLKEM_CIPHERTEXT.req & abr_reg_hwif_out.MLKEM_CIPHERTEXT.req_is_wr;
@@ -950,11 +970,14 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_comb api_sk_waddr = abr_reg_hwif_out.MLDSA_PRIVKEY_IN.addr[12:2];
   always_comb api_sk_raddr = abr_reg_hwif_out.MLDSA_PRIVKEY_OUT.addr[12:2];
 
+  always_comb mldsa_sk_dwords = 13'((32'd8 * (32'(mldsa_l) + 32'(mldsa_k)) * 32'(mldsa_eta_of(mldsa_param_set) == 4 ? 4 : 3)) +
+                                   (32'(mldsa_k) * 32'd104) + 32'd32);
+
   always_comb api_sk_reg_wr_dec = abr_reg_hwif_out.MLDSA_PRIVKEY_IN.req & api_sk_waddr inside {[0:31]};
-  always_comb api_keymem_wr_dec = abr_reg_hwif_out.MLDSA_PRIVKEY_IN.req & api_sk_waddr inside {[32:PRIVKEY_NUM_DWORDS-1]};
+  always_comb api_keymem_wr_dec = abr_reg_hwif_out.MLDSA_PRIVKEY_IN.req & (api_sk_waddr >= 'd32) & (13'(api_sk_waddr) < mldsa_sk_dwords);
 
   always_comb api_sk_reg_rd_dec = abr_reg_hwif_out.MLDSA_PRIVKEY_OUT.req & api_sk_raddr inside {[0:31]};
-  always_comb api_keymem_rd_dec = abr_reg_hwif_out.MLDSA_PRIVKEY_OUT.req & api_sk_raddr inside {[32:PRIVKEY_NUM_DWORDS-1]};
+  always_comb api_keymem_rd_dec = abr_reg_hwif_out.MLDSA_PRIVKEY_OUT.req & (api_sk_raddr >= 'd32) & (13'(api_sk_raddr) < mldsa_sk_dwords);
 
   assign api_sk_reg_waddr = {1'b0,api_sk_waddr[4:0]};
   assign api_sk_reg_raddr = {1'b0,api_sk_raddr[4:0]};
@@ -1156,19 +1179,44 @@ always_comb kv_mlkem_seed_data_present = '0;
       else if (mlkem_api_ek_reg_dec) api_reg_rdata <= {ABR_REG_WIDTH{mlkem_api_ek_rd_vld}} & abr_scratch_reg.raw[mlkem_api_ek_reg_addr];    
       else if (api_pubkey_rho_dec)   api_reg_rdata <= {ABR_REG_WIDTH{mldsa_valid_reg}} & abr_scratch_reg.raw[api_pk_reg_raddr];
       else if (api_sig_reg_re)       api_reg_rdata <= {ABR_REG_WIDTH{mldsa_valid_reg}} & signature_reg_rdata;
+      //Signature dwords above the active length are not part of the FIPS 204 byte
+      //stream. Return zero rather than holding the previous read, so a narrower
+      //parameter set cannot expose a category 5 residue. Inert at category 5,
+      //where the aperture is fully decoded.
+      else if (abr_reg_hwif_out.MLDSA_SIGNATURE.req & ~abr_reg_hwif_out.MLDSA_SIGNATURE.req_is_wr &
+               ~(api_sig_c_dec | api_sig_z_dec | api_sig_h_dec)) api_reg_rdata <= '0;
     end
   end
 
   always_comb api_sig_addr = abr_reg_hwif_out.MLDSA_SIGNATURE.addr[SIG_ADDR_W+1:2];
 
-  always_comb api_sig_c_dec = abr_reg_hwif_out.MLDSA_SIGNATURE.req & api_sig_addr inside {[0:SIGNATURE_C_NUM_DWORDS-1]};
-  always_comb api_sig_z_dec = abr_reg_hwif_out.MLDSA_SIGNATURE.req & api_sig_addr inside {[SIGNATURE_C_NUM_DWORDS:SIGNATURE_C_NUM_DWORDS+SIGNATURE_Z_NUM_DWORDS-1]};
-  always_comb api_sig_h_dec = abr_reg_hwif_out.MLDSA_SIGNATURE.req & api_sig_addr inside {[SIGNATURE_C_NUM_DWORDS+SIGNATURE_Z_NUM_DWORDS:SIGNATURE_NUM_DWORDS-1]};
+  //Active signature region sizes. The aperture is contiguous, so the z and h
+  //bases move with the c~ width. Category 5 reproduces 16, 16+1120 and 1157.
+  always_comb mldsa_ctilde_bytes  = ABR_OPR_WIDTH'(mldsa_ctilde_bytes_of(mldsa_param_set));
+  always_comb mldsa_ctilde_dwords = SIG_ADDR_W'(mldsa_ctilde_bytes_of(mldsa_param_set)/4);
+  //z = l * 256 coefficients * (gamma1 bits + 1): 20 bits -> 160*l dwords,
+  //18 bits (ML-DSA-44) -> 144*l dwords
+  always_comb mldsa_sig_z_dwords  = SIG_ADDR_W'(mldsa_sig_z_dwords_of(mldsa_param_set));
+  //h = omega hint bytes + k running counts, rounded up to a dword
+  always_comb mldsa_sig_h_dwords  = SIG_ADDR_W'((32'(mldsa_omega_o) + 32'(mldsa_k) + 32'd3)/32'd4);
+  always_comb mldsa_sig_z_base    = mldsa_ctilde_dwords;
+  always_comb mldsa_sig_h_base    = mldsa_ctilde_dwords + mldsa_sig_z_dwords;
+  always_comb mldsa_sig_dwords    = mldsa_sig_h_base + mldsa_sig_h_dwords;
 
-  always_comb api_sig_z_addr[0].addr   = SIG_Z_MEM_ADDR_W'( (api_sig_addr - SIGNATURE_C_NUM_DWORDS)/SIG_Z_MEM_NUM_DWORD );
-  always_comb api_sig_z_addr[0].offset = (api_sig_addr - SIGNATURE_C_NUM_DWORDS)%SIG_Z_MEM_NUM_DWORD;
+  always_comb begin
+    for (int unsigned dword = 0; dword < SIGNATURE_C_NUM_DWORDS; dword++) begin
+      mldsa_ctilde_mask[dword*32 +: 32] = {32{SIG_ADDR_W'(dword) < mldsa_ctilde_dwords}};
+    end
+  end
+
+  always_comb api_sig_c_dec = abr_reg_hwif_out.MLDSA_SIGNATURE.req & (api_sig_addr < mldsa_ctilde_dwords);
+  always_comb api_sig_z_dec = abr_reg_hwif_out.MLDSA_SIGNATURE.req & (api_sig_addr >= mldsa_sig_z_base) & (api_sig_addr < mldsa_sig_h_base);
+  always_comb api_sig_h_dec = abr_reg_hwif_out.MLDSA_SIGNATURE.req & (api_sig_addr >= mldsa_sig_h_base) & (api_sig_addr < mldsa_sig_dwords);
+
+  always_comb api_sig_z_addr[0].addr   = SIG_Z_MEM_ADDR_W'( (api_sig_addr - mldsa_sig_z_base)/SIG_Z_MEM_NUM_DWORD );
+  always_comb api_sig_z_addr[0].offset = (api_sig_addr - mldsa_sig_z_base)%SIG_Z_MEM_NUM_DWORD;
   always_comb api_sig_c_addr = api_sig_addr[SIG_C_REG_ADDR_W-1:0];
-  always_comb api_sig_h_addr = SIG_H_REG_ADDR_W'( api_sig_addr - (SIGNATURE_C_NUM_DWORDS+SIGNATURE_Z_NUM_DWORDS) );
+  always_comb api_sig_h_addr = SIG_H_REG_ADDR_W'( api_sig_addr - mldsa_sig_h_base );
 
   always_comb api_sig_z_we = abr_ready & api_sig_z_dec & abr_reg_hwif_in.MLDSA_SIGNATURE.wr_ack;
 
@@ -1217,9 +1265,16 @@ always_comb kv_mlkem_seed_data_present = '0;
     end else begin
       //HW write c
       if (sampler_state_dv_i & (abr_instr.operand3 == MLDSA_DEST_SIG_C_REG_ID)) begin
-        signature_reg.enc.c <= sampler_state_data_i[511:0];
+        signature_reg.enc.c <= sampler_state_data_i[511:0] & mldsa_ctilde_mask;
       end else if (abr_ready & api_sig_c_dec & abr_reg_hwif_out.MLDSA_SIGNATURE.req_is_wr) begin
         signature_reg.enc.c[api_sig_c_addr] <= abr_reg_hwif_out.MLDSA_SIGNATURE.wr_data;
+      end
+      //c~ is only lambda/4 bytes wide. Hold the dwords above it at zero so that
+      //neither the verify compare nor the VERIFY_RES readback can observe the
+      //challenge hash of a previous operation left in the unused tail. At
+      //category 5 no dword is in the tail, so this is inert there.
+      for (int unsigned dword = 0; dword < SIGNATURE_C_NUM_DWORDS; dword++) begin
+        if (SIG_ADDR_W'(dword) >= mldsa_ctilde_dwords) signature_reg.enc.c[dword] <= '0;
       end
       //HW write h
       if (set_signature_valid) begin
@@ -1251,8 +1306,10 @@ always_comb kv_mlkem_seed_data_present = '0;
 
   always_comb api_pubkey_addr = abr_reg_hwif_out.MLDSA_PUBKEY.addr[PK_ADDR_W+1:2];
 
+  always_comb mldsa_pk_dwords = PK_ADDR_W'((32'(mldsa_k) * 32'd80) + 32'd8);
+
   always_comb api_pubkey_rho_dec = abr_reg_hwif_out.MLDSA_PUBKEY.req & api_pubkey_addr inside {[0:7]};
-  always_comb api_pubkey_dec = abr_reg_hwif_out.MLDSA_PUBKEY.req & api_pubkey_addr inside {[8:PUBKEY_NUM_DWORDS-1]};
+  always_comb api_pubkey_dec = abr_reg_hwif_out.MLDSA_PUBKEY.req & (api_pubkey_addr >= 8) & (api_pubkey_addr < mldsa_pk_dwords);
 
   always_comb api_pubkey_mem_addr[0].addr   = PK_MEM_ADDR_W'( (api_pubkey_addr - 8)/PK_MEM_NUM_DWORDS );
   always_comb api_pubkey_mem_addr[0].offset = (api_pubkey_addr - 8)%PK_MEM_NUM_DWORDS;
@@ -1263,6 +1320,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_comb api_pubkey_we = abr_ready & api_pubkey_dec & abr_reg_hwif_in.MLDSA_PUBKEY.wr_ack;
 
   always_comb api_pubkey_re[0] = mldsa_valid_reg & api_pubkey_dec & ~abr_reg_hwif_out.MLDSA_PUBKEY.req_is_wr;
+  always_comb api_pubkey_reg_re[0] = api_pubkey_rho_dec & ~abr_reg_hwif_out.MLDSA_PUBKEY.req_is_wr;
 
   always_comb pk_mem_if.we_i = (pubkey_ram_we);
   always_comb pk_mem_if.waddr_i = (pubkey_ram_waddr);
@@ -1329,6 +1387,7 @@ always_comb kv_mlkem_seed_data_present = '0;
       always_ff @(posedge clk or negedge rst_b) begin
         if (!rst_b) begin
           api_pubkey_re[g_stage] <= '0;
+          api_pubkey_reg_re[g_stage] <= '0;
           api_pubkey_mem_addr[g_stage] <= '0;
           pkdecode_rd_en[g_stage] <= '0;
           pkdecode_rd_offset[g_stage] <= '0;
@@ -1351,6 +1410,7 @@ always_comb kv_mlkem_seed_data_present = '0;
           decompress_keymem_re[g_stage] <= '0;
         end else if (zeroize) begin
           api_pubkey_re[g_stage] <= '0;
+          api_pubkey_reg_re[g_stage] <= '0;
           api_pubkey_mem_addr[g_stage] <= '0;
           pkdecode_rd_en[g_stage] <= '0;
           pkdecode_rd_offset[g_stage] <= '0;
@@ -1373,6 +1433,7 @@ always_comb kv_mlkem_seed_data_present = '0;
           decompress_keymem_re[g_stage] <= '0;
         end else begin
           api_pubkey_re[g_stage] <= api_pubkey_re[g_stage-1];
+          api_pubkey_reg_re[g_stage] <= api_pubkey_reg_re[g_stage-1];
           api_pubkey_mem_addr[g_stage] <= api_pubkey_mem_addr[g_stage-1];
           pkdecode_rd_en[g_stage] <= pkdecode_rd_en[g_stage-1];
           pkdecode_rd_offset[g_stage] <= pkdecode_rd_offset[g_stage-1];
@@ -1664,7 +1725,11 @@ always_comb kv_mlkem_seed_data_present = '0;
   // the flag can never report the verdict of a previous verify.
   //--------------------------------------------------------------------
   always_comb mldsa_verify_res_we = verify_valid & sampler_state_dv_i & (abr_instr.operand3 == MLDSA_DEST_VERIFY_RES_REG_ID);
-  always_comb mldsa_verify_res_match = (sampler_state_data_i[(VERIFY_RES_NUM_DWORDS*32)-1:0] == signature_reg.enc.c);
+  //Both operands are masked to the active c~ width. The recomputed challenge hash
+  //carries SHAKE output beyond lambda/4 bytes, and the API-written c~ can only be
+  //trusted up to the same bound, so comparing the tails would be meaningless.
+  always_comb mldsa_verify_res_match = ((sampler_state_data_i[(VERIFY_RES_NUM_DWORDS*32)-1:0] & mldsa_ctilde_mask) ==
+                                        (signature_reg.enc.c & mldsa_ctilde_mask));
 
   always_ff @(posedge clk or negedge rst_b) begin : mldsa_verify_result
     if (!rst_b)
@@ -2680,6 +2745,12 @@ always_comb begin
     {ABR_OPR_WIDTH'(MLKEM_CIPHERTEXT_ID), ABR_OPR_WIDTH'(CT_NUM_BYTES)}     : abr_instr_ds.length = mlkem_ct_bytes;
     default                                                                 : abr_instr_ds.length = abr_instr_o.length;
   endcase
+  //SampleInBall absorbs c~, whose length is lambda/4 bytes. ABR_UOP_SIB appears on
+  //exactly two ROM rows, so the opcode is a safe tag (the literal 'd64 is not
+  //unique). Category 5 substitutes the identical value. Placed after the unique
+  //case above so it takes precedence without perturbing that case's uniqueness.
+  if (abr_instr_o.opcode == ABR_UOP_SIB)
+    abr_instr_ds.length = ABR_OPR_WIDTH'(mldsa_ctilde_bytes_of(mldsa_param_set_reg));
   //power2round appends t0 to the private key immediately after s1 || s2, whose
   //length depends on l, k and eta. Category 5 reproduces MLDSA_SK_T0_OFFSET.
   if (abr_instr_o.operand3 == MLDSA_SK_T0_OFFSET)
