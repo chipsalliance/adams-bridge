@@ -73,6 +73,7 @@ package mldsa_tests_pkg;
    `include "src/ML_DSA_44_sig_zeroize_test.svh"
    `include "src/ML_DSA_MLKEM_param_set_mix_test.svh"
    `include "src/ML_DSA_MLKEM_param_set_reselect_test.svh"
+   `include "src/ML_DSA_MLKEM_param_set_error_test.svh"
    `include "src/ML_KEM_keygen_KATs_test.svh"
    `include "src/ML_KEM_512_keygen_KATs_test.svh"
    `include "src/ML_KEM_512_kg_encaps_decaps_test.svh"
