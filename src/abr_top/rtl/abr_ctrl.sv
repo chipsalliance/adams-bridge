@@ -61,6 +61,7 @@ module abr_ctrl
 
   //sampler interface
   output abr_sampler_mode_e          sampler_mode_o,
+  output logic                       mldsa_gamma2_88_o,
   //Active ML-KEM parameter set uses eta1 = 3 (ML-KEM-512 only). Public signal.
   output logic                       mlkem_eta3_o,
   //Active ML-DSA dimensions. omega is non-monotonic across the sets, so the
@@ -2103,6 +2104,7 @@ end
   always_comb mldsa_l_o       = mldsa_l;
   always_comb mldsa_omega_o   = 8'(mldsa_omega_of(mldsa_param_set));
   always_comb mldsa_tau_o     = 8'(mldsa_tau_of(mldsa_param_set));
+  always_comb mldsa_gamma2_88_o = (mldsa_gamma2_div_of(mldsa_param_set) == MLDSA_GAMMA2_DIV_88);
   //FIPS 203 K-PKE.KeyGen draws both s and e with eta_1, but K-PKE.Encrypt draws
   //y with eta_1 and e1/e2 with eta_2. ML-KEM-512 is the only set where the two
   //differ (eta_1 = 3, eta_2 = 2); at ML-KEM-768/1024 both are 2, so a single

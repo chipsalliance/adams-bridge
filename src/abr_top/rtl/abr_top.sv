@@ -94,6 +94,7 @@ module abr_top
   logic zeroize_reg;
 
   abr_sampler_mode_e         sampler_mode;
+  logic                      mldsa_gamma2_88;
   logic                      mlkem_eta3;
   logic                      sha3_start;
   logic                      sha3_masked;
@@ -531,6 +532,7 @@ abr_ctrl_inst
 
   //sampler interface
   .sampler_mode_o(sampler_mode),
+  .mldsa_gamma2_88_o(mldsa_gamma2_88),
   .mlkem_eta3_o(mlkem_eta3),
   .sha3_start_o(sha3_start), //start the sha3 engine
   .sha3_masked_o(sha3_masked), //masking enable signal for the sha3 engine
@@ -997,6 +999,7 @@ decompose_inst (
   .decompose_enable(decompose_enable),
   .mldsa_k_i(mldsa_k),
   .dcmp_mode(decompose_mode),
+  .gamma2_88_i(mldsa_gamma2_88),
   .src_base_addr(aux_src0_base_addr),
   .dest_base_addr(aux_dest_base_addr),
   .hint_src_base_addr(aux_src1_base_addr),
@@ -1096,6 +1099,7 @@ makehint_inst
   .makehint_done(makehint_done),
 
   .omega_i(mldsa_omega),
+  .gamma2_88_i(mldsa_gamma2_88),
   .mldsa_k_i(mldsa_k),
 
   .mem_base_addr(aux_src0_base_addr),
