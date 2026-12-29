@@ -3,8 +3,9 @@
 First-order, two-share masking gadgets for ML-KEM. The masked gadgets register
 their share outputs and use fresh randomness every cycle, so they are designed
 to be glitch-robust. The probing model checks glitch-extended probes for every
-masked gadget, and transition-extended probes for two consecutive transactions
-of the B2A and CBD lanes (see [Verification](#verification)).
+masked gadget, and transition-extended probes for the equality accumulator
+and two consecutive transactions of the B2A, CBD and interval lanes (see
+[Verification](#verification)).
 
 | Module | Function |
 |---|---|
@@ -12,8 +13,16 @@ of the B2A and CBD lanes (see [Verification](#verification)).
 | `rtl/abr_mlkem_rand_modq.sv` | Near-uniform mask values in `[0, q)`: `(R * q) >> K` (see [Mask distribution](#mask-distribution)) |
 | `rtl/abr_mlkem_masked_b2a_bit.sv` | Boolean bit to arithmetic mod q with public weight (2 stages) |
 | `rtl/abr_mlkem_masked_cbd_lane.sv` | Masked SamplePolyCBD coefficient (CBD mode) and Decompress_1 (MSG mode) |
+| `rtl/abr_mlkem_interval_bounds.sv` | Public preimage interval `[lo, lo+len)` of a code under Compress_d |
+| `rtl/abr_mlkem_masked_interval_lane.sv` | Masked `[Compress_d(a) == c]` for ciphertext checking |
+| `rtl/abr_mlkem_masked_eq_acc.sv` | Masked equality accumulation over all lanes and beats, no early exit |
+| `rtl/abr_mlkem_masked_ct_check.sv` | Masked ciphertext comparison `c == c'` on the compress pass |
 
-Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG;
+The interval lane reuses the v2.0.3 cells `src/abr_libs/rtl/abr_masked_full_adder.sv`
+and `abr_masked_AND.sv`; the accumulator uses `abr_prim_dom_and_2share`.
+
+Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG
+and the ciphertext check;
 `abr_sampler_top.sv` instantiates the masked CBD lanes and their
 `abr_mlkem_rand_modq`; `abr_ctrl.sv` latches the mask PRNG seed. See
 [Masking Seed Chain](../../docs/AdamsBridgeIntegrationSpecification.md#masking-seed-chain)
@@ -29,11 +38,13 @@ cleared before the gate opens, also on a zeroize or reset. Synthesis must keep
 the AND in front of the XOR (never `g ? s0 : s0 ^ s1`), and must keep
 `cbd_s1_block_q` as its own register (no merging or retiming).
 
-The mask PRNG must be seeded before a masked CBD op (`MaskPrngReadyOnCbd_A`).
-An unseeded PRNG gives zero randomness, so the B2A outputs would not be
-masked. The ML-KEM sequences in `abr_seq.sv` seed it (`ABR_UOP_LFSR`) before
-the first masked CBD op. `abr_mlkem_rand_modq` registers its output, so the
-mapped mask lags the PRNG word by one cycle.
+The mask PRNG must be seeded before a masked CBD op (`MaskPrngReadyOnCbd_A`)
+and stay ready while the decapsulation ciphertext check is busy
+(`MaskPrngReadyOnCt_A`). An unseeded PRNG gives zero randomness, so the B2A
+outputs would not be masked and the ciphertext-check gadgets would combine
+unmasked shares. The ML-KEM sequences in `abr_seq.sv` seed it
+(`ABR_UOP_LFSR`) before the first masked CBD op. `abr_mlkem_rand_modq`
+registers its output, so the mapped mask lags the PRNG word by one cycle.
 
 ## Mask distribution
 
@@ -93,25 +104,31 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
   works in one direction: it checks every modelled register against the RTL
   trace, but it does not find RTL registers or logic cones that the model
   lacks, so a structural review of the RTL against the model is still needed.
-- Some models cover masked gadgets whose RTL is not in this directory yet
-  (the interval lane and bounds, `eq_acc`, `key_select`, and their checks in
-  `run_probing.py`, `xcheck_rtl.py` and `fips203_bounds.py`). They specify
-  those gadgets ahead of their RTL.
-- Probing scope: every masked gadget is checked with glitch-extended probes,
-  and two consecutive transactions of the B2A and the CBD lane with
-  transition-extended probes (`--suite txn2`; `--suite quick` runs the small
-  exact cases). A transition probe sees two consecutive values of one
+- Some models cover a masked gadget whose RTL is not in this directory yet
+  (`key_select` in `gadgets.py`, `run_probing.py` and `xcheck_rtl.py`). They
+  specify that gadget ahead of its RTL.
+- Probing scope: every masked gadget is checked with glitch-extended probes.
+  Transition-extended probes are checked for the equality accumulator
+  (multi-beat unroll) and two consecutive transactions of the B2A, CBD lane
+  and interval lane (`--suite txn2`; `--suite quick` runs the small exact
+  cases). A transition probe sees two consecutive values of one
   register, so two transactions cover every register of these feed-forward
   gadgets. The second transaction has independent randomness and input
-  sharings, and its public parameters (B2A weight, CBD/MSG mode) may differ
-  from the first. The gadgets register every cycle, so a bubble re-processes
-  the held input sharing with fresh randomness; this held-sharing case is
-  also checked. The B2A is checked exactly for q = 7, 13 and 61, the CBD
-  lane exactly for q = 7 with eta = 1, and both by Monte Carlo, including
-  q = 3329. A stuck-randomness control (the second transaction reuses the
-  randomness of the first) must leak with transition probes and pass without
-  them, so the leak comes from the transitions. The model checks the RTL
-  structure with exactly uniform randomness, not a netlist.
+  sharings, and its public parameters (B2A weight, CBD/MSG mode, interval
+  bounds) may differ from the first. The B2A and the CBD lane register every
+  cycle, so a bubble re-processes the held input sharing with fresh
+  randomness; this held-sharing case is also checked for both. In the
+  ciphertext check, a bubble instead feeds the interval lanes the public
+  sharing (0, 0); this case is not modelled and relies on every lane and
+  cell register being free-running, so that each bubble overwrites every
+  stage with a fresh resharing. The B2A is checked exactly for q = 7, 13
+  and 61, the CBD lane exactly for q = 7 with eta = 1, and all three by
+  Monte Carlo, including q = 3329. A
+  stuck-randomness control (the second transaction reuses the randomness of
+  the first) must leak with transition probes; for the B2A and the CBD lane
+  it also passes without them, so the leak comes from the transitions. The
+  model checks the RTL structure with exactly uniform randomness, not a
+  netlist.
 - The share-1 gate in front of the recombining XOR in `abr_sampler_top.sv`
   is not part of the probing model. Its assertions
   (`MaskedCbdNoRecombine_A`, `MaskedCbdS1ClearOnExit_A`) check it in every
@@ -124,11 +141,11 @@ export ADAMSBRIDGE_ROOT=<repo>
 export ABR_PRIM_ROOT=$ADAMSBRIDGE_ROOT/src/abr_prim_generic ABR_PRIM_MODULE_PREFIX=abr_prim_generic
 vcs -full64 -sverilog -assert svaext +define+ABR_ASSERT_ON -timescale=1ns/1ps \
     -f $ADAMSBRIDGE_ROOT/src/mlkem_masking/config/abr_mlkem_masking_tb.vf \
-    -top tb_abr_mlkem_masked_cbd
+    -top tb_abr_mlkem_masked_interval
 ./simv -exitstatus +SEED=1
-./simv -exitstatus +SEED=7 +DUMP=dump.txt && python3 model/xcheck_rtl.py cbd dump.txt
-# eta = 3: rebuild with the same command plus
-#   -pvalue+tb_abr_mlkem_masked_cbd.ETA=3
+./simv -exitstatus +SEED=7 +DUMP=dump.txt && python3 model/xcheck_rtl.py interval dump.txt
+# CBD lane: -top tb_abr_mlkem_masked_cbd and xcheck_rtl.py cbd; for eta = 3
+#   also -pvalue+tb_abr_mlkem_masked_cbd.ETA=3
 python3 model/run_probing.py --suite quick
 python3 model/run_probing.py --suite txn2
 ```

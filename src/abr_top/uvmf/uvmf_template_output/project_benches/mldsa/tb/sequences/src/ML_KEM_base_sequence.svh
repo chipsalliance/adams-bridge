@@ -29,6 +29,10 @@ class ML_KEM_base_sequence extends mldsa_bench_sequence_base;
   bit [31:0] msg [];
   bit [31:0] ciphertext [];
   bit [31:0] shared_key [];
+  // Directed decapsulation-ciphertext corruption: word index (-1 = none) and
+  // XOR mask applied to the ciphertext after it is copied from the encaps model.
+  int        ct_flip_word = -1;
+  bit [31:0] ct_flip_mask = '0;
   string input_fname, output_fname, cmd, line;
   int    fd;
 
@@ -468,12 +472,18 @@ class ML_KEM_base_sequence extends mldsa_bench_sequence_base;
   endtask
 
   task run_model_for_decap_with_rand_val(bit decaps_rej = 0, bit on_the_fly_zeroize = 0);
+    bit [31:0] encaps_shared_key [];
     run_model_for_encap_with_rand_val(decaps_rej);
+    encaps_shared_key = expected_shared_key;
     foreach (expected_dk[i]) begin
       dk[i] = expected_dk[i];
     end
     foreach (expected_ciphertext[i]) begin
       ciphertext[i] = expected_ciphertext[i];
+    end
+    if (ct_flip_word >= 0) begin
+      ciphertext[ct_flip_word] ^= ct_flip_mask;
+      `uvm_info("CT_FLIP", $sformatf("ciphertext[%0d] ^= %08h", ct_flip_word, ct_flip_mask), UVM_LOW);
     end
   
     // 2) write the python‐readable input file
@@ -513,6 +523,10 @@ class ML_KEM_base_sequence extends mldsa_bench_sequence_base;
 
     read_line(fd, 8, expected_shared_key);  
     $fclose(fd);
+
+    // A corrupted ciphertext must take the implicit-rejection path in the model.
+    if (ct_flip_word >= 0 && expected_shared_key == encaps_shared_key)
+      `uvm_error("CT_FLIP", "Reference model accepted the corrupted ciphertext");
 
     if (on_the_fly_zeroize) begin
       `uvm_info("on_the_fly_zeroize",$sformatf("reseting the expected results"), UVM_LOW);
