@@ -1,11 +1,12 @@
-# ML-KEM masking gadgets
+# ML-KEM decapsulation masking gadgets
 
-First-order, two-share masking gadgets for ML-KEM. The masked gadgets register
-their share outputs and use fresh randomness every cycle, so they are designed
-to be glitch-robust. The probing model checks glitch-extended probes for every
-masked gadget, and transition-extended probes for the equality accumulator
-and two consecutive transactions of the B2A, CBD and interval lanes (see
-[Verification](#verification)).
+First-order, two-share masking gadgets for the secret-dependent steps of ML-KEM
+decapsulation (FIPS 203 Alg. 18). The masked gadgets register their share
+outputs and use fresh randomness every cycle, so they are designed to be
+glitch-robust. The probing model checks glitch-extended probes for every masked
+gadget, and transition-extended probes for the equality accumulator, the key
+selector, and two consecutive transactions of the B2A, CBD and interval lanes
+(see [Verification](#verification)).
 
 | Module | Function |
 |---|---|
@@ -14,29 +15,37 @@ and two consecutive transactions of the B2A, CBD and interval lanes (see
 | `rtl/abr_mlkem_masked_b2a_bit.sv` | Boolean bit to arithmetic mod q with public weight (2 stages) |
 | `rtl/abr_mlkem_masked_cbd_lane.sv` | Masked SamplePolyCBD coefficient (CBD mode) and Decompress_1 (MSG mode) |
 | `rtl/abr_mlkem_interval_bounds.sv` | Public preimage interval `[lo, lo+len)` of a code under Compress_d |
-| `rtl/abr_mlkem_masked_interval_lane.sv` | Masked `[Compress_d(a) == c]` for ciphertext checking |
+| `rtl/abr_mlkem_masked_interval_lane.sv` | Masked `[Compress_d(a) == c]` for message decoding and ciphertext checking |
+| `rtl/abr_mlkem_masked_interval_bank.sv` | Interval lanes shared by the message decode and the ciphertext comparison |
+| `rtl/abr_mlkem_masked_decode.sv` | Masked message decode `m' = ByteEncode_1(Compress_1(w))` |
+| `rtl/abr_mlkem_masked_mu.sv` | Masked `mu = Decompress_1(m')`; with `EXT_B2A = 1` it uses masked CBD lane 0 |
 | `rtl/abr_mlkem_masked_eq_acc.sv` | Masked equality accumulation over all lanes and beats, no early exit |
 | `rtl/abr_mlkem_masked_ct_check.sv` | Masked ciphertext comparison `c == c'` on the compress pass |
+| `rtl/abr_mlkem_masked_key_select.sv` | Masked selection `K = Krej ^ sel & (K' ^ Krej)` |
 
 The interval lane reuses the v2.0.3 cells `src/abr_libs/rtl/abr_masked_full_adder.sv`
-and `abr_masked_AND.sv`; the accumulator uses `abr_prim_dom_and_2share`.
+and `abr_masked_AND.sv`; the accumulator and selector use `abr_prim_dom_and_2share`.
 
-Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG
-and the ciphertext check;
+Integration (outside this directory): `abr_top.sv` instantiates the mask PRNG,
+the interval bank, the message decode, the ciphertext check and the masked mu;
 `abr_sampler_top.sv` instantiates the masked CBD lanes and their
-`abr_mlkem_rand_modq`; `abr_ctrl.sv` latches the mask PRNG seed. See
-[Masking Seed Chain](../../docs/AdamsBridgeIntegrationSpecification.md#masking-seed-chain)
-in the Integration Specification.
+`abr_mlkem_rand_modq`; `abr_ctrl.sv` instantiates the key selector and latches
+the mask PRNG seed. `abr_ctrl.sv` and `abr_seq.sv` sequence the masked passes.
 
 Synthesis must keep every gadget register (no retiming or register merging),
-and every random input must be fresh each cycle.
+and every random input must be fresh each cycle. See
+[ML-KEM decapsulation masking](../../docs/AdamsBridgeIntegrationSpecification.md#ml-kem-decapsulation-masking)
+in the Integration Specification.
 
 While a masked CBD op runs, `abr_sampler_top.sv` AND-gates share 1 of the
 Keccak state in front of the XOR that recombines the shares.
 `cbd_s1_block_q` keeps the gate closed for one more cycle, so the state is
-cleared before the gate opens, also on a zeroize or reset. Synthesis must keep
-the AND in front of the XOR (never `g ? s0 : s0 ^ s1`), and must keep
-`cbd_s1_block_q` as its own register (no merging or retiming).
+cleared before the gate opens, also on a zeroize or reset. The same gate is
+closed while a shared digest (G -> K', r, or the decapsulation J) is valid
+(`state_shared_q`), with `kr_s1_block_q` holding it closed for one more
+cycle. Synthesis must keep the AND in front of the XOR (never
+`g ? s0 : s0 ^ s1`), and must keep `cbd_s1_block_q`, `state_shared_q` and
+`kr_s1_block_q` as their own registers (no merging or retiming).
 
 The mask PRNG must be seeded before a masked CBD op (`MaskPrngReadyOnCbd_A`)
 and stay ready while the decapsulation ciphertext check is busy
@@ -104,14 +113,11 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
   works in one direction: it checks every modelled register against the RTL
   trace, but it does not find RTL registers or logic cones that the model
   lacks, so a structural review of the RTL against the model is still needed.
-- Some models cover a masked gadget whose RTL is not in this directory yet
-  (`key_select` in `gadgets.py`, `run_probing.py` and `xcheck_rtl.py`). They
-  specify that gadget ahead of its RTL.
 - Probing scope: every masked gadget is checked with glitch-extended probes.
   Transition-extended probes are checked for the equality accumulator
-  (multi-beat unroll) and two consecutive transactions of the B2A, CBD lane
-  and interval lane (`--suite txn2`; `--suite quick` runs the small exact
-  cases). A transition probe sees two consecutive values of one
+  (multi-beat unroll), the key selector, and two consecutive transactions of
+  the B2A, CBD lane and interval lane (`--suite txn2`; `--suite quick` runs the
+  small exact cases). A transition probe sees two consecutive values of one
   register, so two transactions cover every register of these feed-forward
   gadgets. The second transaction has independent randomness and input
   sharings, and its public parameters (B2A weight, CBD/MSG mode, interval
@@ -131,10 +137,15 @@ bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
   netlist.
 - The share-1 gate in front of the recombining XOR in `abr_sampler_top.sv`
   is not part of the probing model. Its assertions
-  (`MaskedCbdNoRecombine_A`, `MaskedCbdS1ClearOnExit_A`) check it in every
-  UVM test, and `ML_KEM_cbd_zeroize_test` zeroizes during masked CBD ops,
-  including in cycles in which share 1 of the Keccak state is valid, so that
-  the abort path is exercised (cover `MaskedCbdLiveAbort_C`).
+  (`MaskedCbdNoRecombine_A`, `MaskedCbdS1ClearOnExit_A`, and for shared
+  digests `KrNoRecombine_A`, `KrS1ClearOnEntry_A`, `KrS1ClearOnExit_A`,
+  `KrS1OutGated_A`) check it in every UVM test, and
+  `ML_KEM_cbd_zeroize_test` zeroizes during masked CBD ops, including in
+  cycles in which share 1 of the Keccak state is valid, so that the abort
+  path is exercised (cover `MaskedCbdLiveAbort_C`). With
+  `MASKING_EN = 1` and `SHA3_MASKING_EN = 1` it also zeroizes encapsulation,
+  decapsulation and keygen-decapsulation while a shared digest is valid
+  (cover `KrLiveAbort_C`).
 
 ```bash
 export ADAMSBRIDGE_ROOT=<repo>

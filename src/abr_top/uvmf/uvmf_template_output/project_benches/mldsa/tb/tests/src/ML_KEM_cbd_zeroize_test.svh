@@ -1,6 +1,8 @@
 //----------------------------------------------------------------------
 // DESCRIPTION: Runs ML_KEM_cbd_zeroize_sequence: every ML-KEM operation is
 // zeroized during one of its CBD sampling ops, then run again to completion.
+// In masked builds, encaps and decaps are also zeroized while a shared digest
+// is valid.
 //----------------------------------------------------------------------
 
 class ML_KEM_cbd_zeroize_test extends test_top;
