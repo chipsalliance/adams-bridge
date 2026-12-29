@@ -22,13 +22,19 @@ The security level of ML-KEM defined by NIST are as follows:
 | :-------------- | :------------- |
 | ML-KEM-512      | Level-1        |
 | ML-KEM-768      | Level-3        |
-| **ML-KEM-1024** | **Level-5**    |
+| ML-KEM-1024     | Level-5        |
 
-CNSA 2.0 only allows the highest security level (Level-5) for PQC which is ML-KEM-1024, and **Adams Bridge only supports ML-KEM-1024 parameter set.**
+Adams Bridge supports **all three** parameter sets. The set is selected at run time
+through the `PARAM_SET` field of the ML-KEM control register; there is no build-time
+configuration and nothing to enable. ML-KEM-1024 is the reset default, so an
+integrator that never writes `PARAM_SET` gets the CNSA 2.0 level, which is the only
+level CNSA 2.0 permits.
 
 # API
 
-The ML-KEM-1024 architecture inputs and outputs are described in the following table.
+The architecture inputs and outputs are described in the following table. Sizes are
+given for ML-KEM-1024; the smaller parameter sets occupy a **prefix** of the same
+register window rather than a separate window.
 
 
 | Name                        | Input/Output    | Operation       | Size (Byte)   |
@@ -48,6 +54,40 @@ The ML-KEM-1024 architecture inputs and outputs are described in the f
 | Interrupt                   | Output          | All             | 520           |
 | --------------------------- | --------------- | --------------- | ------------- |
 | Total                       |                 |                 | 7040          |
+
+The three key and ciphertext fields are the only ones whose length depends on the
+parameter set (FIPS 203 Table 2):
+
+| Field       | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
+| ----------- | ---------- | ---------- | ----------- |
+| encaps_key  | 800        | 1184       | 1568        |
+| decaps_key  | 1632       | 2400       | 3168        |
+| ciphertext  | 768        | 1088       | 1568        |
+
+All other fields — seeds, message, shared key, entropy — are 32 or 64 bytes at every
+parameter set.
+
+The register windows stay sized for ML-KEM-1024 at every parameter set, because the
+worst case dominates and resizing downward would buy nothing. A shorter operation
+uses a prefix of the window:
+
+- **Stale tail input is ignored, not consumed.** The API write decode and the
+  sampler read bounds are both derived from the active parameter set
+  (`mlkem_ek_sampler_words`, `mlkem_ct_sampler_words`, `mlkem_dk_mem_dwords`,
+  `mlkem_ek_mem_dwords`, `mlkem_ct_dwords` in `abr_ctrl.sv`), so a write above the
+  active length is not decoded and the sampler never reads past it.
+- **The tail reads as zero.** An API read above the active length fails the same
+  decode, so no RAM read enable is raised. `privkey_out_rdata` is a zero-defaulting
+  AND-OR mux gated by the pipelined read enables (`api_keymem_re_bank`), so with no
+  enable asserted it resolves to `'0` rather than holding the previously read dword.
+  A shorter operation therefore cannot expose key material left in the tail by an
+  earlier, longer one.
+- **`zeroize` clears the full ML-KEM-1024-sized backing store** regardless of which
+  parameter set is active: the zeroize walk runs to `ABR_MEM_MAX_DEPTH` rather than
+  to the active length.
+- **Key windows are gated by `mlkem_valid_reg`**, and the decaps key additionally by
+  `mlkem_dk_lock`, so no key material is readable before the operation that produced
+  it has completed.
 
 ## name
 
@@ -100,7 +140,7 @@ Clears all internal data-path registers holding secret-derived values. See the [
 
 Selects the ML-KEM parameter set (FIPS 203 Table 2): `00` selects ML-KEM-1024 (the reset default), `01` ML-KEM-512, `10` ML-KEM-768, and `11` is reserved. A command runs at the PARAM_SET value written in the same register write. A write with CTRL = 0 while the core is ready selects the set for the key and ciphertext registers without starting an operation, so software writes it before loading those registers. Zeroize and reset return the selection to ML-KEM-1024. See [Parameter set selection](AdamsBridgeHardwareSpecification.md#parameter-set-selection) for the full policy.
 
-This revision implements ML-KEM-1024 only. A command issued with any other encoding sets the ERROR status bit and does not run; a write of such an encoding without a command is ignored.
+A command issued with the reserved encoding sets the ERROR status bit and does not run; a write of the reserved encoding without a command is ignored.
 
 ## status 
 
@@ -128,7 +168,7 @@ After a completed operation, READY remains de-asserted (with VALID asserted) unt
 ​Indicates if the process could not complete due to an error.
 For encapsulation, this indicates that the provided encapsulation key does not pass the FIPS 203 input check (Modulus check).
 For decapsulation, this indicates that the provided decapsulation key does not pass the FIPS 203 input check (Hash check).
-It is also set when a command is issued with a PARAM_SET encoding that is reserved or not implemented.
+It is also set when a command is issued with the reserved PARAM_SET encoding, or, in a Caliptra build, when an ML-KEM-512 or ML-KEM-768 command uses a key vault seed or routes the shared key to the key vault.
 
 ## entropy
 
@@ -179,10 +219,13 @@ For Key Vault byte ordering and DWORD reversal details, see the *Key Vault endia
 
 # ​Pseudocode 
 
+In the pseudocode below, `param_set` is the [PARAM_SET](#param_set) encoding (`00` ML-KEM-1024, the reset default; `01` ML-KEM-512; `10` ML-KEM-768) and `PARAM_SET(p)` is `p << 4`, its position in the control register. The layout of the key and ciphertext registers depends on the selected set, so software selects it with a control write that starts no operation before it loads any input, and repeats the same value in the command write. Zeroize returns the selection to ML-KEM-1024, so this is done for every operation; software that only uses ML-KEM-1024 can pass `param_set = 00`. `STATUS_ERROR` is the ERROR bit of the status register: if it is set when a wait ends, the operation did not complete (for example a reserved `param_set` or a malformed input) and no output is valid.
+
 ## ​Keygen 
 
 ```cpp
 Input:
+    param_set
     seed_d
     seed_z  
     entropy
@@ -196,18 +239,24 @@ read_data = 0
 while read_data == 0:
     read_data = read(ADDR_STATUS)
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set))
+
 // Feed the required inputs
 write(ADDR_SEED_D, seed_d)
 write(ADDR_SEED_Z, seed_z)
 write(ADDR_ENTROPY, entropy)
 
 // Trigger the core for performing Keygen
-write(ADDR_CTRL, KEYGEN_CMD)  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, KEYGEN_CMD | PARAM_SET(param_set))  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0
 while read_data == 0:
     read_data = read(ADDR_STATUS)
+if read_data & STATUS_ERROR:
+    write(ADDR_CTRL, ZEROIZE_CMD)  // operation failed; no output is valid
+    return error
 
 // Reading the outputs
 encaps_key = read(ADDR_EK)
@@ -228,6 +277,7 @@ return encaps_key, decaps_key
 
 ```cpp
 ​Input:
+    param_set
     msg            
     encaps_key               
     entropy        
@@ -242,18 +292,25 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_MSG, msg);
 write(ADDR_EK, encaps_key);
 write(ADDR_ENTROPY, entropy);
 
 // Trigger the core for performing Encapsulation
-write(ADDR_CTRL, ENCAPS_CMD);  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, ENCAPS_CMD | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Reading the outputs
@@ -276,6 +333,7 @@ return shared_key, ciphertext;
 
 ```cpp
 Input:
+    param_set
     decaps_key
     ciphertext  
     entropy       
@@ -289,18 +347,25 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_DK, decaps_key);
 write(ADDR_CIPHERTEXT, ciphertext);
 write(ADDR_ENTROPY, entropy);
 
 // Trigger the core for performing decapsulation
-write(ADDR_CTRL, DECAPS_CMD);  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, DECAPS_CMD | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Reading the output
@@ -324,6 +389,7 @@ This mode decreases storage costs for the decaps_key (DK) by recalling keygen an
 
 ```cpp
 Input:
+    param_set
     seed_d
     seed_z  
     ciphertext  
@@ -337,6 +403,9 @@ read_data = 0
 while read_data == 0:
     read_data = read(ADDR_STATUS)
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set))
+
 // Feed the required inputs
 write(ADDR_SEED_D, seed_d)
 write(ADDR_SEED_Z, seed_z)
@@ -344,12 +413,15 @@ write(ADDR_CIPHERTEXT, ciphertext);
 write(ADDR_ENTROPY, entropy)
 
 // Trigger the core for performing Keygen + Decapsulation
-write(ADDR_CTRL, KEYGEN_DECAPS_CMD)  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, KEYGEN_DECAPS_CMD | PARAM_SET(param_set))  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0
 while read_data == 0:
     read_data = read(ADDR_STATUS)
+if read_data & STATUS_ERROR:
+    write(ADDR_CTRL, ZEROIZE_CMD)  // operation failed; no output is valid
+    return error
 
 // Reading the output
 shared_key = read(ADDR_SHAREDKEY);
@@ -423,7 +495,11 @@ Compared with `MASKING_EN = 0` (both with `SHA3_MASKING_EN = 1`), arithmetic mas
 
 - Latency is measured in RTL simulation with `SRAM_LATENCY = 1`, from the rising to the falling edge of the core busy indication, and excludes register input loading and output readback. The "Unprotected" configuration uses `MASKING_EN = 0` and `SHA3_MASKING_EN = 0`.
 - Time and performance columns are computed from the v3.0 latency. The v2.0 columns are the Rev 2p0 published results, kept for comparison.
-- CNSA 2.0 only allows the highest security level (Level-5) for PQC which is ML-KEM-1024, and **Adams Bridge only supports ML-KEM-1024 parameter set.**
+- CNSA 2.0 only allows the highest security level (Level-5) for PQC, which is
+  ML-KEM-1024. That is the reset default of the `PARAM_SET` field, so an integrator
+  targeting CNSA 2.0 who never writes the field gets Level-5. The latency figures in
+  this section are measured at ML-KEM-1024; ML-KEM-512 and ML-KEM-768 are also
+  supported and are faster, since their cost scales with k (2 and 3 rather than 4).
 - For total Adams Bridge area results, see the Area Results section in [AdamsBridgeHardwareSpecification.md](AdamsBridgeHardwareSpecification.md).
 - The design is converging today at 600MHz at low, med & high voltage corners. (We have noticed the design converging to 1 GHz on a latest process node.)
 
@@ -1172,6 +1248,13 @@ The following table lists different operations used in the high-level controller
 
 ML-KEM shares the same three memory instances as MLDSA. ML-KEM coefficients use
 MLKEM_COEFF_DEPTH = 64 entries per polynomial (256 coefficients / 4 per clock).
+
+The offsets below are the static, ML-KEM-1024-sized allocation, and they do not move
+with the parameter set. Regions written as `S0..S3` / `T0..T3` / `U0..U3` / `E0..E3`
+are vectors of k polynomials, so at ML-KEM-512 (k = 2) only `S0..S1` are populated and
+at ML-KEM-768 (k = 3) only `S0..S2`; the remainder of each region is untouched by the
+shorter operation. The active k is `mlkem_k_of(mlkem_param_set)`, and `zeroize` clears
+the full allocation rather than only the active prefix.
 
 ### inst0 (ML-KEM)
 | Offset | Entries | Name | Notes |

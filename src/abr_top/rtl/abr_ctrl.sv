@@ -261,6 +261,7 @@ module abr_ctrl
   logic kv_mlkem_seed_data_present_set;
   logic pcr_sign_mode;
   logic pcr_sign_input_invalid;
+  logic mlkem_kv_set_invalid;
   logic dest_keyvault;
   logic kv_dest_data_avail;
 
@@ -609,9 +610,18 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic [SRAM_LATENCY:0][1:0] skdecode_re_bank;
   logic [1:0][SK_MEM_BANK_ADDR_W:0] skdecode_rdaddr;
 
+  //Active ML-KEM key sizes. ek = ByteEncode12(t_hat) || rho and
+  //dk = dkPKE || ek || H(ek) || z, so every boundary moves with k. For
+  //ML-KEM-1024 these evaluate to the previous compile-time constants
+  //(384/392 and 768/792) and the decode below is unchanged.
   logic [3:0] mlkem_k_active;
+  logic [15:0] mlkem_ek_sampler_words;
+  logic [15:0] mlkem_ct_sampler_words, mlkem_c1_sampler_words;
   logic [ABR_OPR_WIDTH-1:0] mldsa_pk_bytes, mlkem_ek_bytes, mlkem_ct_bytes;
   logic [ABR_OPR_WIDTH-1:0] mldsa_s1s2_dwords;
+  logic [SK_MEM_BANK_ADDR_W:0] mlkem_ek_mem_dwords, mlkem_ek_tot_dwords;
+  logic [SK_MEM_BANK_ADDR_W:0] mlkem_dk_pke_dwords, mlkem_dk_mem_dwords, mlkem_dk_tot_dwords;
+
   logic [SK_MEM_BANK_ADDR_W:0] mlkem_api_dk_addr;
   logic [SK_MEM_BANK_ADDR_W:0] mlkem_api_dk_mem_addr;
   logic [5:0] mlkem_api_dk_reg_addr;
@@ -630,6 +640,7 @@ always_comb kv_mlkem_seed_data_present = '0;
 
   logic [SK_MEM_BANK_ADDR_W:0] mlkem_api_ct_addr;
   logic [SK_MEM_BANK_ADDR_W:0] mlkem_api_ct_mem_addr;
+  logic [SK_MEM_BANK_ADDR_W:0] mlkem_c1_dwords, mlkem_ct_dwords;
   logic [1:0] mlkem_api_ct_re_bank;
 
   logic mlkem_api_ct_mem_dec, mlkem_api_ct_rd_vld;
@@ -697,7 +708,7 @@ always_comb kv_mlkem_seed_data_present = '0;
                            kv_mldsa_seed_ready &
                            kv_mlkem_sharedkey_ready;
 
-  always_comb kv_dest_data_avail = dest_keyvault & 
+  always_comb kv_dest_data_avail = dest_keyvault & (mlkem_param_set_reg == MLKEM_PARAM_1024) &
                                    ((mlkem_encaps_process & mlkem_encaps_done) |
                                     (mlkem_decaps_process & mlkem_decaps_done));   
   `else
@@ -944,24 +955,35 @@ always_comb kv_mlkem_seed_data_present = '0;
 
   always_comb mlkem_k_active       = 4'(mlkem_k_of(mlkem_param_set));
   always_comb mlkem_k_o            = 3'(mlkem_k_active);
+  //96 dwords per polynomial of ByteEncode12 output (384 bytes).
+  always_comb mlkem_ek_mem_dwords  = (SK_MEM_BANK_ADDR_W+1)'(32'(mlkem_k_active) * 32'd96);
+  always_comb mlkem_ek_tot_dwords  = mlkem_ek_mem_dwords + (SK_MEM_BANK_ADDR_W+1)'(32'd8);
+  always_comb mlkem_dk_pke_dwords  = mlkem_ek_mem_dwords;
+  always_comb mlkem_dk_mem_dwords  = (SK_MEM_BANK_ADDR_W+1)'(32'(mlkem_k_active) * 32'd192);
+  always_comb mlkem_dk_tot_dwords  = mlkem_dk_mem_dwords + (SK_MEM_BANK_ADDR_W+1)'(32'd24);
+
   always_comb mlkem_api_dk_rd_vld = abr_reg_hwif_out.MLKEM_DECAPS_KEY.req & ~abr_reg_hwif_out.MLKEM_DECAPS_KEY.req_is_wr & 
                                     mlkem_valid_reg & ~mlkem_dk_lock;
 
   always_comb mlkem_api_dk_addr = {1'b0,abr_reg_hwif_out.MLKEM_DECAPS_KEY.addr[11:2]};
 
-  always_comb mlkem_api_dk_reg_dec = abr_reg_hwif_out.MLKEM_DECAPS_KEY.req & mlkem_api_dk_addr inside {[MLKEM_DK_MEM_NUM_DWORDS:DK_NUM_DWORDS-1]};
-  always_comb mlkem_api_dk_mem_dec = abr_reg_hwif_out.MLKEM_DECAPS_KEY.req & mlkem_api_dk_addr inside {[0:MLKEM_DK_MEM_NUM_DWORDS-1]};
+  always_comb mlkem_api_dk_reg_dec = abr_reg_hwif_out.MLKEM_DECAPS_KEY.req & (mlkem_api_dk_addr >= mlkem_dk_mem_dwords) & (mlkem_api_dk_addr < mlkem_dk_tot_dwords);
+  always_comb mlkem_api_dk_mem_dec = abr_reg_hwif_out.MLKEM_DECAPS_KEY.req & (mlkem_api_dk_addr < mlkem_dk_mem_dwords);
 
   assign mlkem_api_dk_reg_addr = {1'b0,mlkem_api_dk_addr[4:0]};
 
-  assign mlkem_api_dk_mem_addr = mlkem_api_dk_addr;
+  //dkPKE sits at the base of the key SRAM; the ek copy that follows it in the
+  //byte stream lives at the fixed category-5 ek offset, so the second segment
+  //of the decaps key skips the padding between them.
+  always_comb mlkem_api_dk_mem_addr = (mlkem_api_dk_addr < mlkem_dk_pke_dwords) ? mlkem_api_dk_addr :
+                                      mlkem_api_dk_addr + MLKEM_DEST_EK_MEM_OFFSET[SK_MEM_BANK_ADDR_W:0] - mlkem_dk_pke_dwords;
 
   always_comb mlkem_api_ek_rd_vld = abr_reg_hwif_out.MLKEM_ENCAPS_KEY.req & ~abr_reg_hwif_out.MLKEM_ENCAPS_KEY.req_is_wr & mlkem_valid_reg;
 
   always_comb mlkem_api_ek_addr = {2'b0,abr_reg_hwif_out.MLKEM_ENCAPS_KEY.addr[10:2]};
 
-  always_comb mlkem_api_ek_reg_dec = abr_reg_hwif_out.MLKEM_ENCAPS_KEY.req & mlkem_api_ek_addr inside {[MLKEM_EK_MEM_NUM_DWORDS:EK_NUM_DWORDS-1]};
-  always_comb mlkem_api_ek_mem_dec = abr_reg_hwif_out.MLKEM_ENCAPS_KEY.req & mlkem_api_ek_addr inside {[0:MLKEM_EK_MEM_NUM_DWORDS-1]};
+  always_comb mlkem_api_ek_reg_dec = abr_reg_hwif_out.MLKEM_ENCAPS_KEY.req & (mlkem_api_ek_addr >= mlkem_ek_mem_dwords) & (mlkem_api_ek_addr < mlkem_ek_tot_dwords);
+  always_comb mlkem_api_ek_mem_dec = abr_reg_hwif_out.MLKEM_ENCAPS_KEY.req & (mlkem_api_ek_addr < mlkem_ek_mem_dwords);
 
   assign mlkem_api_ek_reg_addr = {3'b0,mlkem_api_ek_addr[2:0]};
 
@@ -971,9 +993,22 @@ always_comb kv_mlkem_seed_data_present = '0;
 
   always_comb mlkem_api_ct_addr = {2'b0,abr_reg_hwif_out.MLKEM_CIPHERTEXT.addr[10:2]};
 
-  always_comb mlkem_api_ct_mem_dec = abr_reg_hwif_out.MLKEM_CIPHERTEXT.req & mlkem_api_ct_addr inside {[0:MLKEM_CIPHERTEXT_MEM_NUM_DWORDS-1]};
+  //c = ByteEncode_du(u) || ByteEncode_dv(v). c1 is 8*du*k dwords and c2 is 8*dv
+  //dwords, but the two live at fixed category-5 offsets in the key SRAM, so the
+  //byte stream is only contiguous in memory when du*k is at its category-5
+  //value. The aperture therefore skips the padding between them exactly the way
+  //the decaps key aperture skips the padding between dkPKE and its ek copy. At
+  //ML-KEM-1024 c1 is 352 dwords and 768+352 == 1120, so both branches reduce to
+  //the previous +C1 mapping and the override is inert.
+  always_comb mlkem_c1_dwords = (SK_MEM_BANK_ADDR_W+1)'(32'd8 * mlkem_du_of(mlkem_param_set) *
+                                                        32'(mlkem_k_active));
+  always_comb mlkem_ct_dwords = mlkem_c1_dwords + (SK_MEM_BANK_ADDR_W+1)'(32'd8 * mlkem_dv_of(mlkem_param_set));
 
-  assign mlkem_api_ct_mem_addr = mlkem_api_ct_addr + MLKEM_DEST_C1_MEM_OFFSET[SK_MEM_BANK_ADDR_W:0];
+  always_comb mlkem_api_ct_mem_dec = abr_reg_hwif_out.MLKEM_CIPHERTEXT.req & (mlkem_api_ct_addr < mlkem_ct_dwords);
+
+  always_comb mlkem_api_ct_mem_addr = (mlkem_api_ct_addr < mlkem_c1_dwords) ?
+                                      mlkem_api_ct_addr + MLKEM_DEST_C1_MEM_OFFSET[SK_MEM_BANK_ADDR_W:0] :
+                                      mlkem_api_ct_addr + MLKEM_DEST_C2_MEM_OFFSET[SK_MEM_BANK_ADDR_W:0] - mlkem_c1_dwords;
 
   //The ENCAPS message is written only through the API; there is no key vault source
   always_comb mlkem_api_msg_waddr = {8'b0,abr_reg_hwif_out.MLKEM_MSG.addr[4:2]};
@@ -981,14 +1016,29 @@ always_comb kv_mlkem_seed_data_present = '0;
   assign mlkem_api_msg_mem_waddr = mlkem_api_msg_waddr + MLKEM_DEST_MSG_MEM_OFFSET[SK_MEM_BANK_ADDR_W:0];
   always_comb mlkem_msg_wdata = abr_reg_hwif_out.MLKEM_MSG.wr_data;
   
-  always_comb sampler_sk_rd_en[0] = ((sampler_src == MLKEM_EK_REG_ID) & (sampler_src_offset inside {[0:191]}) |
+  //ByteEncode12(t_hat) is 96*k dwords, streamed to the sampler as 48*k 64-bit
+  //words before the rho tail is supplied from flops. k=4 gives the previous 192.
+  always_comb mlkem_ek_sampler_words = 16'(32'(mlkem_k_active) * 32'd48);
+
+  always_comb mlkem_ct_sampler_words = 16'(32'd4 * mlkem_du_of(mlkem_param_set) * 32'(mlkem_k_active) +
+                                           32'd4 * mlkem_dv_of(mlkem_param_set));
+  always_comb mlkem_c1_sampler_words = 16'(32'd4 * mlkem_du_of(mlkem_param_set) * 32'(mlkem_k_active));
+
+  always_comb sampler_sk_rd_en[0] = ((sampler_src == MLKEM_EK_REG_ID) & (sampler_src_offset < mlkem_ek_sampler_words) |
                                      (sampler_src == MLKEM_MSG_ID) & (sampler_src_offset inside {[0:3]}) |
-                                     (sampler_src == MLKEM_CIPHERTEXT_ID) & (sampler_src_offset inside {[0:195]})) &
+                                     (sampler_src == MLKEM_CIPHERTEXT_ID) & (sampler_src_offset < mlkem_ct_sampler_words)) &
                                     ~msg_fc_stall;
 
+  //MLKEM_DECAPS_CHK+1 hashes the whole ciphertext for J(z || c), so it needs the
+  //same c1 -> c2 skip the software aperture above performs. At ML-KEM-1024 c1 is
+  //176 64-bit words and 560 - 176 == 384, so both arms reproduce the previous
+  //C1/2 constant and the override is inert.
   always_comb sampler_sk_rd_offset = (sampler_src == MLKEM_EK_REG_ID) ? MLKEM_DEST_EK_MEM_OFFSET/2 :
                                      (sampler_src == MLKEM_MSG_ID) ? MLKEM_DEST_MSG_MEM_OFFSET/2 :
-                                     (sampler_src == MLKEM_CIPHERTEXT_ID) ? MLKEM_DEST_C1_MEM_OFFSET/2 : '0;
+                                     (sampler_src == MLKEM_CIPHERTEXT_ID) ?
+                                       ((sampler_src_offset < mlkem_c1_sampler_words) ?
+                                         SK_MEM_BANK_ADDR_W'(MLKEM_DEST_C1_MEM_OFFSET/2) :
+                                         SK_MEM_BANK_ADDR_W'(MLKEM_DEST_C2_MEM_OFFSET/2) - SK_MEM_BANK_ADDR_W'(mlkem_c1_sampler_words)) : '0;
 
   //Secret Key Write Interface
   always_comb begin
@@ -1659,7 +1709,18 @@ always_comb begin
   // All-zero KV seed error detection
   mldsa_seed_zero_error = kv_mldsa_seed_data_present & (|mldsa_cmd_reg) & (mldsa_seed_reg == '0);
   mlkem_seed_zero_error = kv_mlkem_seed_data_present & (|mlkem_cmd_reg) & (mlkem_seed_d_reg == '0) & (abr_scratch_reg.mlkem_enc.seed_z == '0);
-  error_flag |= pcr_sign_input_invalid | mldsa_seed_zero_error | mlkem_seed_zero_error;
+  // The key vault seed and shared key are only supported at ML-KEM-1024. Any
+  // other parameter set with a key vault seed staged, or with a shared key
+  // routed to the key vault, is an error. The key vault controls cannot be
+  // written during an operation, so checking the admitted command is
+  // sufficient.
+  mlkem_kv_set_invalid = mlkem_cmd_admit & (mlkem_param_set_req != MLKEM_PARAM_1024) &
+                         (kv_mlkem_seed_data_present |
+                          ((mlkem_cmd_reg inside {MLKEM_ENCAPS, MLKEM_DECAPS, MLKEM_KEYGEN_DEC}) & dest_keyvault));
+  error_flag |= pcr_sign_input_invalid | mldsa_seed_zero_error | mlkem_seed_zero_error | mlkem_kv_set_invalid;
+  //A key vault request at an unsupported parameter set is rejected before
+  //dispatch, like a reserved encoding.
+  cmd_set_rejected |= mlkem_kv_set_invalid;
   `else
   mldsa_seed_zero_error = '0;
   mlkem_seed_zero_error = '0;
@@ -2318,7 +2379,7 @@ always_comb begin
   end
   else if (abr_ctrl_fsm_ps == ABR_CTRL_MSG_LOAD) begin
     if (sampler_src inside {MLKEM_EK_REG_ID}) begin
-      if (sampler_src_offset inside {[0:191]}) begin //Delay the part from SRAM reads
+      if (sampler_src_offset < mlkem_ek_sampler_words) begin //Delay the part from SRAM reads
         msg_cnt_inc = 1;
         msg_valid_stg = sampler_sk_rd_en[SRAM_LATENCY-1];
       end else if (sampler_sk_rd_en[SRAM_LATENCY-1]) begin //Dont increment msg cnt until SRAM reads have drained
