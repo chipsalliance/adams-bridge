@@ -95,6 +95,7 @@ module abr_top
 
   abr_sampler_mode_e         sampler_mode;
   logic                      mldsa_gamma2_88;
+  logic                      mldsa_gamma1_17;
   logic                      mlkem_eta3;
   logic                      sha3_start;
   logic                      sha3_masked;
@@ -533,6 +534,7 @@ abr_ctrl_inst
   //sampler interface
   .sampler_mode_o(sampler_mode),
   .mldsa_gamma2_88_o(mldsa_gamma2_88),
+  .mldsa_gamma1_17_o(mldsa_gamma1_17),
   .mlkem_eta3_o(mlkem_eta3),
   .sha3_start_o(sha3_start), //start the sha3 engine
   .sha3_masked_o(sha3_masked), //masking enable signal for the sha3 engine
@@ -743,6 +745,7 @@ sampler_top_inst
   .zeroize(zeroize_reg),
 
   .sampler_mode_i(sampler_mode),
+  .gamma1_17_i(mldsa_gamma1_17),
   .eta3_i(mlkem_eta3),
   .mldsa_tau_i(mldsa_tau),
   .sha3_start_i(sha3_start), //start the sha3 engine
@@ -1152,6 +1155,8 @@ sigencode_z_inst
   .sigencode_z_enable(sigencode_enable),
   .sigencode_z_done(sigencode_done),
 
+  .gamma1_17_i(mldsa_gamma1_17),
+
   .src_base_addr(aux_src0_base_addr),
   .sigmem_dest_base_addr(aux_dest_base_addr),
 
@@ -1203,6 +1208,7 @@ sigdecode_z_inst (
   .sigdecode_z_enable(sigdecode_z_enable),
   .sigdecode_z_done(sigdecode_z_done),
 
+  .gamma1_17_i(mldsa_gamma1_17),
   .mldsa_l_i(mldsa_l),
 
   .dest_base_addr(aux_dest_base_addr),

@@ -326,5 +326,9 @@ assume_tau_cat5: assume property(
     abr_sampler_top.mldsa_tau_i == abr_sampler_pkg::SIB_TAU
 );
 
+assume_gamma1_17_cat5: assume property(
+    abr_sampler_top.gamma1_17_i == 1'b0
+);
+
 
 endmodule

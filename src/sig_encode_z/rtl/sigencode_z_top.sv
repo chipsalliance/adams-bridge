@@ -39,6 +39,9 @@ module sigencode_z_top
         input wire reset_n,
         input wire zeroize,
 
+        //Active ML-DSA parameter set uses gamma1 = 2^17 (ML-DSA-44). Public signal.
+        input wire gamma1_17_i,
+
         // Input memory ports
         input wire [MEM_ADDR_WIDTH-1:0] src_base_addr,
         output mem_if_t mem_a_rd_req,
@@ -208,6 +211,7 @@ module sigencode_z_top
                 .clk(clk),
                 .reset_n(reset_n),
                 .zeroize(zeroize),
+                .gamma1_17_i(gamma1_17_i),
                 .data_i(mem_a_rd_data[i]),
                 .data_o(sigmem_a_wr_data[i])
             );
@@ -219,6 +223,7 @@ module sigencode_z_top
                 .clk(clk),
                 .reset_n(reset_n),
                 .zeroize(zeroize),
+                .gamma1_17_i(gamma1_17_i),
                 .data_i(mem_b_rd_data[i]),
                 .data_o(sigmem_b_wr_data[i])
             );

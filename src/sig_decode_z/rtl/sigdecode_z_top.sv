@@ -39,7 +39,8 @@ module sigdecode_z_top
         input logic reset_n,
         input logic zeroize,
 
-        //Active ML-DSA parameter set. Public.
+        //Active ML-DSA parameter set. Both are public.
+        input logic gamma1_17_i,
         input logic [3:0] mldsa_l_i,
 
         // Output memory ports
@@ -207,6 +208,7 @@ module sigdecode_z_top
                 .clk(clk),
                 .reset_n(reset_n),
                 .zeroize(zeroize),
+                .gamma1_17_i(gamma1_17_i),
                 .data_i(sigmem_rd_data[0][i]),
                 .data_o(mem_a_wr_data[i])
             );
@@ -218,6 +220,7 @@ module sigdecode_z_top
                 .clk(clk),
                 .reset_n(reset_n),
                 .zeroize(zeroize),
+                .gamma1_17_i(gamma1_17_i),
                 .data_i(sigmem_rd_data[1][i]),
                 .data_o(mem_b_wr_data[i])
             );
