@@ -33,5 +33,3 @@ targets:
     files:
       - $COMPILE_ROOT/tb/skencode_tb.sv
     tops: [skencode_tb]
-  sim:
-    pre_exec: 'echo "[PRE-EXEC] Copying s1 bytes hex to $PWD" && cp $COMPILE_ROOT/tb/pack_eta.py .'

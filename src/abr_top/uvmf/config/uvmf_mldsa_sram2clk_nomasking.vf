@@ -108,6 +108,7 @@ ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_mu.sv
 ${ADAMSBRIDGE_ROOT}/src/mlkem_masking/rtl/abr_mlkem_masked_key_select.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_bounded/rtl/rej_bounded_ctrl.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_bounded/rtl/rej_bounded2.sv
+${ADAMSBRIDGE_ROOT}/src/rej_bounded/rtl/rej_bounded4.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_sampler/rtl/rej_sampler_ctrl.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_sampler/rtl/rej_sampler.sv
 ${ADAMSBRIDGE_ROOT}/src/exp_mask/rtl/exp_mask_ctrl.sv

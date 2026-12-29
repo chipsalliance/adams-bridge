@@ -61,6 +61,8 @@ module abr_ctrl
 
   //sampler interface
   output abr_sampler_mode_e          sampler_mode_o,
+  //Active ML-DSA parameter set uses eta=4 (ML-DSA-65 only). Public signal.
+  output logic                       mldsa_eta4_o,
   output logic                       mldsa_gamma2_88_o,
   output logic                       mldsa_gamma1_17_o,
   //Active ML-KEM parameter set uses eta1 = 3 (ML-KEM-512 only). Public signal.
@@ -69,6 +71,7 @@ module abr_ctrl
   //consumers take it as a value rather than a parameter.
   output logic [3:0]                 mldsa_k_o,
   output logic [3:0]                 mldsa_l_o,
+  output logic [3:0]                 mldsa_eta_o,
   output logic [7:0]                 mldsa_omega_o,
   output logic [7:0]                 mldsa_tau_o,
   output logic [REG_SIZE-2:0]        normcheck_bound_o,
@@ -2269,8 +2272,10 @@ end
   end
   always_comb mldsa_k_o       = mldsa_k;
   always_comb mldsa_l_o       = mldsa_l;
+  always_comb mldsa_eta_o     = 4'(mldsa_eta_of(mldsa_param_set));
   always_comb mldsa_omega_o   = 8'(mldsa_omega_of(mldsa_param_set));
   always_comb mldsa_tau_o     = 8'(mldsa_tau_of(mldsa_param_set));
+  always_comb mldsa_eta4_o      = (mldsa_eta_of(mldsa_param_set) == 4);
   always_comb mldsa_gamma2_88_o = (mldsa_gamma2_div_of(mldsa_param_set) == MLDSA_GAMMA2_DIV_88);
   always_comb mldsa_gamma1_17_o = (mldsa_gamma1_w_of(mldsa_param_set) == 17);
   //FIPS 203 K-PKE.KeyGen draws both s and e with eta_1, but K-PKE.Encrypt draws

@@ -53,6 +53,7 @@ ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_flop_en.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_prim/rtl/abr_prim_xor2.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_bounded/rtl/rej_bounded_ctrl.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_bounded/rtl/rej_bounded2.sv
+${ADAMSBRIDGE_ROOT}/src/rej_bounded/rtl/rej_bounded4.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_sampler/rtl/rej_sampler_ctrl.sv
 ${ADAMSBRIDGE_ROOT}/src/rej_sampler/rtl/rej_sampler.sv
 ${ADAMSBRIDGE_ROOT}/src/exp_mask/rtl/exp_mask_ctrl.sv

@@ -330,5 +330,9 @@ assume_gamma1_17_cat5: assume property(
     abr_sampler_top.gamma1_17_i == 1'b0
 );
 
+assume_eta4_cat5: assume property(
+    abr_sampler_top.mldsa_eta4_i == 1'b0
+);
+
 
 endmodule

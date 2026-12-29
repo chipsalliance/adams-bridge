@@ -252,6 +252,13 @@ module fv_skdecode_top_wrapper
     assume_temp_stable: assume property ($stable(fv_temp));
     assume_split_en_stable: assume property ($stable(pi_split_en_i));
 
+    // The properties and the scoreboard model the category-5 shape only; pin the
+    // run-time shape inputs to it.
+    assume_shape_cat5: assume property (
+        skdecode_top.mldsa_k_i == 4'd8 && skdecode_top.mldsa_l_i == 4'd7 &&
+        skdecode_top.mldsa_eta_i == 4'd2
+    );
+
     // s1s2_error is a registered, sticky latch of s1s2_error_set -- it captures
     // the bad sample one cycle after skdecode_s1s2_unpack flags it combinationally.
     property error_latched;
