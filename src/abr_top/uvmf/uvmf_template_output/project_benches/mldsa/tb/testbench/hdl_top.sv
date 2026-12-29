@@ -127,8 +127,10 @@ import kv_defines_pkg::*;
     .abr_memory_export
   );
 
-  // Zero unless ML_KEM_cbd_zeroize_sequence arms one of the abort drivers below.
+  // Zero unless ML_KEM_cbd_zeroize_sequence or ML_DSA_44_sig_zeroize_sequence
+  // arms one of the abort drivers below.
   logic cbd_abort_sw = 1'b0;
+  logic sig_abort_sw = 1'b0;
 
   // DUT
   abr_top #(
@@ -158,7 +160,7 @@ import kv_defines_pkg::*;
       .kv_read(),
       .kv_rd_resp(kv_rd_resp),
 `endif
-      .debugUnlock_or_scan_mode_switch(cbd_abort_sw),
+      .debugUnlock_or_scan_mode_switch(cbd_abort_sw | sig_abort_sw),
       .busy_o(),
       .error_intr(),
       .notif_intr()
@@ -296,6 +298,45 @@ import kv_defines_pkg::*;
   initial uvm_pkg::uvm_config_db#(bit)::set(null, "*", "mlkem_kr_shared_en",
                                             bit'(dut.MASKING_EN && dut.SHA3_MASKING_EN));
   // pragma uvmf custom cbd_abort_monitor end
+
+  // pragma uvmf custom sig_abort_driver begin
+  // For ML_DSA_44_sig_zeroize_sequence. While ev_sig_abort_arm is on, the next
+  // MLDSA_SIGNATURE z-region request starts a countdown of "delay" cycles
+  // (uvm_config_db scope abr_sig_abort), after which the driver zeroizes the
+  // DUT through debugUnlock_or_scan_mode_switch for one cycle and triggers
+  // ev_sig_abort_done. A delay of d lands the zeroize d cycles after the
+  // request, so the sequence can place it in every cycle of the access.
+  // "z18" records whether the request took the ML-DSA-44 z repack path, so a
+  // run on the wrong parameter set cannot pass vacuously. Driven on the falling
+  // edge like the CBD driver, so the zeroize is sampled on the next rising edge.
+  uvm_event ev_sig_abort_arm;
+  uvm_event ev_sig_abort_done;
+  int       sig_abort_cnt = -1;
+
+  initial begin
+    ev_sig_abort_arm  = uvm_event_pool::get_global("ev_sig_abort_arm");
+    ev_sig_abort_done = uvm_event_pool::get_global("ev_sig_abort_done");
+    uvm_pkg::uvm_config_db#(int)::set(null, "*", "abr_sram_latency", SRAM_LATENCY);
+  end
+
+  always @(negedge clk) begin : abr_sig_abort_driver
+    sig_abort_sw = 1'b0;
+    if (!rst) begin
+      sig_abort_cnt = -1;
+    end else if (sig_abort_cnt < 0 && ev_sig_abort_arm != null && ev_sig_abort_arm.is_on() &&
+                 dut.abr_ctrl_inst.api_sig_z_dec) begin
+      if (!uvm_pkg::uvm_config_db#(int)::get(null, "abr_sig_abort", "delay", sig_abort_cnt))
+        `uvm_fatal("SIG_ABORT", "uvm_config_db#(int)::get cannot find abr_sig_abort.delay")
+      uvm_pkg::uvm_config_db#(bit)::set(null, "abr_sig_abort", "z18", dut.abr_ctrl_inst.z18_mode);
+      ev_sig_abort_arm.reset();
+    end
+    if (sig_abort_cnt == 0) begin
+      sig_abort_sw = 1'b1;
+      ev_sig_abort_done.trigger();
+    end
+    if (sig_abort_cnt >= 0) sig_abort_cnt--;
+  end
+  // pragma uvmf custom sig_abort_driver end
 
   initial begin
     import uvm_pkg::uvm_config_db;

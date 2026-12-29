@@ -16,7 +16,7 @@
 //
 // abr_params_pkg.sv
 // --------
-// Common params and defines for ML-DSA 87
+// Common params and defines for ML-DSA and ML-KEM, all parameter sets
 //
 //======================================================================
 
@@ -28,8 +28,8 @@ package abr_params_pkg;
   //----------------------------------------------------------------
   // Parameter sets
   //
-  // The active set is selected at runtime via the PARAM_SET register field.
-  // A set that is not implemented yet is rejected, see *_param_set_supported.
+  // The core implements every ML-DSA and ML-KEM parameter set. The
+  // active set is selected at runtime via the PARAM_SET register field.
   //----------------------------------------------------------------
   //Runtime parameter set encodings. RSVD must be rejected by abr_ctrl.
   typedef enum logic [1:0] {
@@ -68,13 +68,10 @@ package abr_params_pkg;
     endcase
   endfunction
 
-  //Every ML-KEM set is implemented. ML-DSA implements only the category 5
-  //set so far; every other ML-DSA encoding, including the reserved one, is
-  //rejected. Admitting another ML-DSA set also needs its key and signature
-  //aperture layout, its per-set datapath selects (k, l, eta, gamma and coding
-  //widths) and KATs for that set.
+  //Every defined parameter set is implemented; only the reserved encoding is
+  //rejected.
   function automatic bit mldsa_param_set_supported(input mldsa_param_set_e s);
-    mldsa_param_set_supported = (s == MLDSA_PARAM_87);
+    mldsa_param_set_supported = (s != MLDSA_PARAM_RSVD);
   endfunction
 
   function automatic bit mlkem_param_set_supported(input mlkem_param_set_e s);
