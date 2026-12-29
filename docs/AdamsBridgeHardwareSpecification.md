@@ -36,6 +36,55 @@ The project contains comprehensive documentation of all submodules for ML-DSA an
 - [ML-KEM Documentation](./AdamsBridge_MLKEM.md)
 - [Side-Channel Analysis countermeasures](./AdamsBridgeSCA.md)
 
+# Parameter set selection
+
+The control register carries a two-bit parameter set field per algorithm,
+defined for every NIST parameter set: ML-DSA-44, -65 and -87 (FIPS 204
+Table 1) and ML-KEM-512, -768 and -1024 (FIPS 203 Table 2). This revision
+implements ML-DSA-87 and ML-KEM-1024; a command issued with any other
+encoding sets `<ALG>_STATUS.ERROR` and does not run.
+
+| field | 00 | 01 | 10 | 11 |
+|---|---|---|---|---|
+| `MLDSA_CTRL.PARAM_SET` | ML-DSA-87 (cat 5) | ML-DSA-44 (cat 2) | ML-DSA-65 (cat 3) | reserved |
+| `MLKEM_CTRL.PARAM_SET` | ML-KEM-1024 (cat 5) | ML-KEM-512 (cat 1) | ML-KEM-768 (cat 3) | reserved |
+
+**Backward compatibility.** `PARAM_SET` occupies bits that were previously
+reserved, and its reset value `2'b00` selects the category 5 sets. No other
+control or status field changed, and no reset value anywhere changed. A driver
+written against the category-5-only core therefore runs unmodified on this core
+and gets bit-identical results and the same cycle counts. This is the reason
+category 5 was given encoding `2'b00` rather than a more natural ordering such
+as `44 = 00`.
+
+Hardware latches `PARAM_SET` when a command starts and holds it for the whole
+operation, so it cannot be changed mid-operation. A command issued with the
+reserved encoding, or with an encoding this revision does not implement, sets
+`<ALG>_STATUS.ERROR` and does not run; a write of such an encoding without a
+command is ignored. There is no
+build-time configuration: `PARAM_SET` is the only selector, and the logic for
+every implemented set is always elaborated.
+
+**Selecting the set before an aperture access.** The `MLDSA_PUBKEY`,
+`MLDSA_PRIVKEY_IN`, `MLDSA_PRIVKEY_OUT`, `MLDSA_SIGNATURE`, `MLKEM_ENCAPS_KEY`,
+`MLKEM_DECAPS_KEY` and `MLKEM_CIPHERTEXT` apertures are laid out by the
+parameter set: the public and private key lengths, the z and h bases inside
+the signature, the t-hat and rho split of the encapsulation key, the
+decapsulation key layout and the c1 and c2 split of the ciphertext all depend
+on it. A write of `PARAM_SET` with the
+command field zero, while `<ALG>_STATUS.READY` is set, selects the set for
+these apertures without starting an operation if that set is implemented; the
+last accepted write wins, including a write of `2'b00` back to category 5. A
+write of an encoding that is not implemented is ignored and leaves the
+selection unchanged. The selection cannot change
+while a generated private key is readable: `MLDSA_PRIVKEY_OUT` and
+`MLKEM_DECAPS_KEY` unlock only when a keygen completes, `READY` then stays
+clear until a zeroize, and the zeroize locks them again.
+Before writing one of these
+apertures, software selects the set it is about to run. Zeroize and reset
+return the selection to category 5, so a driver that only uses category 5 needs
+no extra write.
+
 # Memory requirement
 
 The following table shows the required memory instances for Adam's Bridge:

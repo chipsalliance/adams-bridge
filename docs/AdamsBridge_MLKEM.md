@@ -63,7 +63,8 @@ The ML-KEM-1024 architecture inputs and outputs are described in the f
 
 | Bits     | Identifier | Access | Reset | Decoded | Name |
 | :------- | :--------- | :----- | :---- | :------ | :--- |
-| \[31:4\] | \-         | \-     | \-    |         | \-   |
+| \[31:6\] | \-         | \-     | \-    |         | \-   |
+| \[5:4\]  | PARAM_SET  | w      | 0x0   |         | \-   |
 | \[3\]    | ZEROIZE    | w      | 0x0   |         | \-   |
 | \[2:0\]  | CTRL       | w      | 0x0   |         | \-   |
 
@@ -95,6 +96,12 @@ CTRL command field contains three bits indicating:
 
 Clears all internal data-path registers holding secret-derived values. See the [Zeroize](AdamsBridgeHardwareSpecification.md#zeroize) section in the top-level specification for the full zeroize policy.
 
+### PARAM_SET
+
+Selects the ML-KEM parameter set (FIPS 203 Table 2): `00` selects ML-KEM-1024 (the reset default), `01` ML-KEM-512, `10` ML-KEM-768, and `11` is reserved. A command runs at the PARAM_SET value written in the same register write. A write with CTRL = 0 while the core is ready selects the set for the key and ciphertext registers without starting an operation, so software writes it before loading those registers. Zeroize and reset return the selection to ML-KEM-1024. See [Parameter set selection](AdamsBridgeHardwareSpecification.md#parameter-set-selection) for the full policy.
+
+This revision implements ML-KEM-1024 only. A command issued with any other encoding sets the ERROR status bit and does not run; a write of such an encoding without a command is ignored.
+
 ## status 
 
 ​The read-only status register consists of the following flags: 
@@ -121,6 +128,7 @@ After a completed operation, READY remains de-asserted (with VALID asserted) unt
 ​Indicates if the process could not complete due to an error.
 For encapsulation, this indicates that the provided encapsulation key does not pass the FIPS 203 input check (Modulus check).
 For decapsulation, this indicates that the provided decapsulation key does not pass the FIPS 203 input check (Hash check).
+It is also set when a command is issued with a PARAM_SET encoding that is reserved or not implemented.
 
 ## entropy
 
