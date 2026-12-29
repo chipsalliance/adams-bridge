@@ -209,6 +209,10 @@ module abr_top
   logic skdecode_error;
 
   logic makehint_enable, makehint_done;
+  logic [3:0] mldsa_k;
+  logic [3:0] mldsa_l;
+  logic [7:0] mldsa_omega;
+  logic [7:0] mldsa_tau;
   logic makehint_invalid;
   mem_if_t makehint_mem_rd_req;
   logic [ABR_MEM_DATA_WIDTH-1:0] makehint_mem_rd_data;
@@ -219,7 +223,6 @@ module abr_top
 
   logic normcheck_enable;
   logic normcheck_done;
-  logic [1:0] normcheck_mode;
   logic normcheck_invalid;
   mem_if_t normcheck_mem_rd_req;
   logic [ABR_MEM_DATA_WIDTH-1:0] normcheck_mem_rd_data;
@@ -257,6 +260,7 @@ module abr_top
   logic sigencode_mem_rd_data_valid;
   mem_if_t sigencode_mem_wr_req;
   logic [1:0][3:0][19:0] sigencode_mem_wr_data;
+  logic [REG_SIZE-2:0] normcheck_bound;
 
   logic pkdecode_enable, pkdecode_done;
   mem_if_t [1:0] pkdecode_mem_wr_req;
@@ -588,6 +592,11 @@ abr_ctrl_inst
   .skencode_wr_data_i(skencode_wr_data),
   .skencode_done_i(skencode_done),
 
+  .mldsa_k_o(mldsa_k),
+  .mldsa_l_o(mldsa_l),
+  .mldsa_omega_o(mldsa_omega),
+  .mldsa_tau_o(mldsa_tau),
+  .normcheck_bound_o(normcheck_bound),
   .makehint_enable_o(makehint_enable),
   .makehint_invalid_i(makehint_invalid),
   .makehint_done_i(makehint_done),
@@ -596,7 +605,6 @@ abr_ctrl_inst
   .makehint_reg_wrdata_i(makehint_reg_wrdata),
 
   .normcheck_enable_o(normcheck_enable),
-  .normcheck_mode_o(normcheck_mode),
   .normcheck_invalid_i(normcheck_invalid),
   .normcheck_done_i(normcheck_done),
 
@@ -734,6 +742,7 @@ sampler_top_inst
 
   .sampler_mode_i(sampler_mode),
   .eta3_i(mlkem_eta3),
+  .mldsa_tau_i(mldsa_tau),
   .sha3_start_i(sha3_start), //start the sha3 engine
   .sha3_masked_i(sha3_masked), //masking enable signal for the sha3 engine
   .msg_start_i(msg_start), //start a new message
@@ -959,6 +968,7 @@ power2round_inst (
 
   .enable(power2round_enable),
   .done(power2round_done),
+  .mldsa_k_i(mldsa_k),
 
   .src_base_addr(aux_src0_base_addr),
   .mem_a_rd_req(pwr2rnd_mem_rd_req[0]),
@@ -985,6 +995,7 @@ decompose_inst (
   .zeroize(zeroize_reg),
 
   .decompose_enable(decompose_enable),
+  .mldsa_k_i(mldsa_k),
   .dcmp_mode(decompose_mode),
   .src_base_addr(aux_src0_base_addr),
   .dest_base_addr(aux_dest_base_addr),
@@ -1072,7 +1083,9 @@ skdecode_inst
   .skdecode_error(skdecode_error)
 );
 
-makehint
+makehint #(
+  .OMEGA(MLDSA_OMEGA_MAX)
+)
 makehint_inst
 (
   .clk(clk),
@@ -1081,6 +1094,9 @@ makehint_inst
 
   .makehint_enable(makehint_enable),
   .makehint_done(makehint_done),
+
+  .omega_i(mldsa_omega),
+  .mldsa_k_i(mldsa_k),
 
   .mem_base_addr(aux_src0_base_addr),
 
@@ -1105,7 +1121,7 @@ norm_check_inst
   .reset_n(rst_b),
   .zeroize(zeroize_reg),
 
-  .mode(normcheck_mode),
+  .bound_i(normcheck_bound),
   .norm_check_enable(normcheck_enable),
 
   .randomness(shuffling_rand[0]),
@@ -1159,6 +1175,8 @@ pkdecode_inst (
   .pkdecode_enable(pkdecode_enable),
   .pkdecode_done(pkdecode_done),
 
+  .mldsa_k_i(mldsa_k),
+
   .dest_base_addr(aux_dest_base_addr),
 
   .API_rd_en(pkdecode_rd_en),
@@ -1181,6 +1199,8 @@ sigdecode_z_inst (
   .sigdecode_z_enable(sigdecode_z_enable),
   .sigdecode_z_done(sigdecode_z_done),
 
+  .mldsa_l_i(mldsa_l),
+
   .dest_base_addr(aux_dest_base_addr),
 
   .mem_a_wr_req(sigdecode_z_mem_wr_req[0]),
@@ -1193,11 +1213,17 @@ sigdecode_z_inst (
   .sigmem_rd_data_valid(sigdecode_z_mem_rd_data_valid)
 );
 
-sigdecode_h
+sigdecode_h #(
+  .MLDSA_OMEGA(MLDSA_OMEGA_MAX),
+  .ENCODED_H_BYTES(SIGNATURE_H_VALID_NUM_BYTES)
+)
 sigdecode_h_inst (
   .clk(clk),
   .reset_n(rst_b),
   .zeroize(zeroize_reg),
+
+  .omega_i(mldsa_omega),
+  .mldsa_k_i(mldsa_k),
 
   .sigdecode_h_enable(sigdecode_h_enable),
   .sigdecode_h_done(sigdecode_h_done),

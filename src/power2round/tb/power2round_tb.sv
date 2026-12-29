@@ -81,6 +81,7 @@ power2round_top #(
     .reset_n(reset_n_tb),
     .zeroize(zeroize_tb),
     .enable(en_tb),
+    .mldsa_k_i(4'(MLDSA_K)),
     .src_base_addr(15'h0),
     .skmem_dest_base_addr(15'h0),
     .mem_a_rd_req(mem_a_rd_req_tb),

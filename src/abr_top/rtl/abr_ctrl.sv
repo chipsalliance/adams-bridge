@@ -35,6 +35,7 @@ module abr_ctrl
   import ntt_defines_pkg::*;
   import compress_defines_pkg::*;
   import decompress_defines_pkg::*;
+  import norm_check_defines_pkg::*;
   `ifdef CALIPTRA
   import kv_defines_pkg::*; 
   `endif
@@ -62,6 +63,13 @@ module abr_ctrl
   output abr_sampler_mode_e          sampler_mode_o,
   //Active ML-KEM parameter set uses eta1 = 3 (ML-KEM-512 only). Public signal.
   output logic                       mlkem_eta3_o,
+  //Active ML-DSA dimensions. omega is non-monotonic across the sets, so the
+  //consumers take it as a value rather than a parameter.
+  output logic [3:0]                 mldsa_k_o,
+  output logic [3:0]                 mldsa_l_o,
+  output logic [7:0]                 mldsa_omega_o,
+  output logic [7:0]                 mldsa_tau_o,
+  output logic [REG_SIZE-2:0]        normcheck_bound_o,
   output logic                       sha3_start_o,
   output logic                       sha3_masked_o,
   output logic                       msg_start_o,
@@ -130,7 +138,6 @@ module abr_ctrl
   input logic [ABR_MEM_ADDR_WIDTH-1:0] makehint_reg_wr_addr_i,
 
   output logic normcheck_enable_o,
-  output logic [1:0] normcheck_mode_o,
   input logic normcheck_invalid_i,
   input logic normcheck_done_i,
 
@@ -514,6 +521,8 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic             cmd_set_rejected;
   logic             mldsa_cmd_admit, mlkem_cmd_admit;
   logic [3:0] mldsa_k, mldsa_l;
+  logic [REG_SIZE-2:0] mldsa_gamma1_minus_beta, mldsa_gamma2_minus_beta, mldsa_gamma2;
+  chk_norm_mode_t normcheck_mode;
   abr_seq_instr_t abr_instr_o, abr_instr;
   abr_vec_ctrl_t  abr_vec_o;
   abr_seq_instr_t abr_instr_ds;
@@ -2012,6 +2021,23 @@ end
 
   always_comb mldsa_k         = 4'(mldsa_k_of(mldsa_param_set));
   always_comb mldsa_l         = 4'(mldsa_l_of(mldsa_param_set));
+  //Norm check bounds (FIPS 204 Algorithm 2, steps 21 and 24). The controller
+  //selects the bound so a single comparator array covers every parameter set.
+  always_comb mldsa_gamma1_minus_beta = (REG_SIZE-1)'(mldsa_gamma1_of(mldsa_param_set) - mldsa_beta_of(mldsa_param_set));
+  always_comb mldsa_gamma2            = (REG_SIZE-1)'(mldsa_gamma2_of(mldsa_param_set));
+  always_comb mldsa_gamma2_minus_beta = (REG_SIZE-1)'(mldsa_gamma2_of(mldsa_param_set) - mldsa_beta_of(mldsa_param_set));
+  always_comb begin
+    unique case (normcheck_mode)
+      z_bound   : normcheck_bound_o = mldsa_gamma1_minus_beta;
+      r0_bound  : normcheck_bound_o = mldsa_gamma2_minus_beta;
+      ct0_bound : normcheck_bound_o = mldsa_gamma2;
+      default   : normcheck_bound_o = '0;
+    endcase
+  end
+  always_comb mldsa_k_o       = mldsa_k;
+  always_comb mldsa_l_o       = mldsa_l;
+  always_comb mldsa_omega_o   = 8'(mldsa_omega_of(mldsa_param_set));
+  always_comb mldsa_tau_o     = 8'(mldsa_tau_of(mldsa_param_set));
   //FIPS 203 K-PKE.KeyGen draws both s and e with eta_1, but K-PKE.Encrypt draws
   //y with eta_1 and e1/e2 with eta_2. ML-KEM-512 is the only set where the two
   //differ (eta_1 = 3, eta_2 = 2); at ML-KEM-768/1024 both are 2, so a single
@@ -2057,7 +2083,7 @@ end
   always_comb aux_src1_base_addr_o = abr_instr.operand2[ABR_MEM_ADDR_WIDTH-1:0];
   always_comb aux_dest_base_addr_o = abr_instr.operand3[ABR_MEM_ADDR_WIDTH-1:0];
 
-  always_comb normcheck_mode_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLDSA_NORMCHK)) ? abr_instr.imm[1:0] : '0;
+  always_comb normcheck_mode = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLDSA_NORMCHK)) ? chk_norm_mode_t'(abr_instr.imm[1:0]) : '0;
   always_comb decompose_mode_o = abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLDSA_USEHINT);
   //The instruction ROM encodes the ML-KEM-1024 rates (d_u = 11, d_v = 5) and a
   //k of 4. For the smaller parameter sets d_u drops to 10, d_v drops to 4 and k

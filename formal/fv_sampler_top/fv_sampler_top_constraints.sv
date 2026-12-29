@@ -322,5 +322,9 @@ assume_eta3_cat5: assume property(
     abr_sampler_top.eta3_i == 1'b0
 );
 
+assume_tau_cat5: assume property(
+    abr_sampler_top.mldsa_tau_i == abr_sampler_pkg::SIB_TAU
+);
+
 
 endmodule
