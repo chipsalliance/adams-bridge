@@ -74,13 +74,15 @@ glitch-extended B2A probe:
   and `r0_q`). This is within the bound `2 * 4.0e-5`.
 - The output share `a_s0` alone is within 2.8e-5 (1.4e-5 for weight 1665).
 - A probe that sees several independent B2A outputs is within the sum of their
-  distances. For example, the CBD coefficient sum with `eta = 2` is within
-  1.1e-4 per transaction.
+  distances. For example, the CBD coefficient sum is within 1.1e-4 per
+  transaction with `eta = 2` and 1.7e-4 with `eta = 3`.
 
-`K = 24` follows from the mask PRNG width. The CBD lanes need up to 16 B2A
-conversions per cycle, and 16 x 24 = 384 bits, which is the PRNG width (the
-splitter uses the same 24-bit mapping). Each extra bit of `K` halves these
-bounds, but needs 16 more PRNG bits per cycle or fewer conversions per cycle.
+`K = 24` follows from the mask PRNG width. The CBD lanes need up to 24 B2A
+conversions per cycle (four lanes of `2 * eta = 6` bits at `eta = 3`), and
+24 x 24 = 576 bits, which is the PRNG width (the splitter uses the same 24-bit
+mapping). At `eta = 2` two of each lane's six bits are zero padding in both
+shares. Each extra bit of `K` halves these bounds, but needs 24 more PRNG bits
+per cycle or fewer conversions per cycle.
 
 ## Verification
 
@@ -156,7 +158,8 @@ vcs -full64 -sverilog -assert svaext +define+ABR_ASSERT_ON -timescale=1ns/1ps \
 ./simv -exitstatus +SEED=1
 ./simv -exitstatus +SEED=7 +DUMP=dump.txt && python3 model/xcheck_rtl.py interval dump.txt
 # CBD lane: -top tb_abr_mlkem_masked_cbd and xcheck_rtl.py cbd; for eta = 3
-#   also -pvalue+tb_abr_mlkem_masked_cbd.ETA=3
+#   also -pvalue+tb_abr_mlkem_masked_cbd.ETA=3, and for the padded eta = 2
+#   input of the sampler's bank add -pvalue+tb_abr_mlkem_masked_cbd.PAD_ETA2=1
 python3 model/run_probing.py --suite quick
 python3 model/run_probing.py --suite txn2
 ```

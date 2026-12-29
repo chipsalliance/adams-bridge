@@ -60,6 +60,8 @@ module abr_ctrl
 
   //sampler interface
   output abr_sampler_mode_e          sampler_mode_o,
+  //Active ML-KEM parameter set uses eta1 = 3 (ML-KEM-512 only). Public signal.
+  output logic                       mlkem_eta3_o,
   output logic                       sha3_start_o,
   output logic                       sha3_masked_o,
   output logic                       msg_start_o,
@@ -451,6 +453,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic mldsa_keygen_done,mldsa_signature_done,mldsa_verify_done;
   logic mlkem_keygen_process, mlkem_keygen_process_nxt;
   logic mlkem_encaps_process, mlkem_encaps_process_nxt;
+  logic mlkem_cbd_eta2_row;
   logic mlkem_decaps_process, mlkem_decaps_process_nxt;
   logic mlkem_keygen_decaps_process, mlkem_keygen_decaps_process_nxt;
   logic mlkem_keygen_done,mlkem_encaps_done,mlkem_decaps_done;
@@ -1948,6 +1951,22 @@ end
 
   always_comb mldsa_k         = 4'(mldsa_k_of(mldsa_param_set));
   always_comb mldsa_l         = 4'(mldsa_l_of(mldsa_param_set));
+  //FIPS 203 K-PKE.KeyGen draws both s and e with eta_1, but K-PKE.Encrypt draws
+  //y with eta_1 and e1/e2 with eta_2. ML-KEM-512 is the only set where the two
+  //differ (eta_1 = 3, eta_2 = 2); at ML-KEM-768/1024 both are 2, so a single
+  //per-parameter-set eta is indistinguishable from the correct per-row one.
+  //Keygen CBD rows carry operand1 == MLKEM_SIGMA_ID, encapsulation rows carry
+  //MLKEM_R_ID. Within encapsulation the domain separator in imm (already
+  //remapped onto the active k by abr_instr_ds) names the vector: 0..k-1 is y,
+  //k..2k-1 is e1 and 2k is e2, so imm >= k selects exactly the eta_2 draws.
+  //Decapsulation re-runs the encapsulation rows, so it is covered by the same
+  //term. Category 5 is bit-inert: eta_1 is 2 for ML-KEM-1024.
+  always_comb mlkem_cbd_eta2_row = abr_instr.opcode.sampler_en &
+                                   (abr_instr.opcode.mode.sampler_mode == ABR_CBD_SAMPLER) &
+                                   (abr_instr.operand1 == MLKEM_R_ID) &
+                                   (abr_instr.imm >= ABR_IMM_WIDTH'(mlkem_k_of(mlkem_param_set)));
+  always_comb mlkem_eta3_o      = (mlkem_eta1_of(mlkem_param_set) == 3) &
+                                  ~mlkem_cbd_eta2_row;
 
   always_comb begin
     sampler_mode_o = ABR_SAMPLER_NONE;

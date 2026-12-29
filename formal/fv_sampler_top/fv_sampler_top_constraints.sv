@@ -316,5 +316,11 @@ assume_splitter_stable: assume property(
     ##1 $stable(pi_split_en_i)
 );
 
+// The properties model the category-5 parameter sets only; pin the
+// lower-level selects to their category-5 value.
+assume_eta3_cat5: assume property(
+    abr_sampler_top.eta3_i == 1'b0
+);
+
 
 endmodule

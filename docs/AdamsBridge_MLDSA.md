@@ -2250,14 +2250,15 @@ two NTT random streams uses two instances (128 state bits) and supplies bits
 
 When `MASKING_EN = 1`, the splitter masks come from a separate masking PRNG
 ([`abr_mlkem_mask_prng`](../src/mlkem_masking/rtl/abr_mlkem_mask_prng.sv)): a
-Trivium stream cipher with an 80-bit key and 80-bit IV, unrolled 384 steps per
-cycle, so every cycle delivers 384 fresh keystream bits. Bits `[95:0]` feed the
+Trivium stream cipher with an 80-bit key and 80-bit IV, unrolled 576 steps per
+cycle, so every cycle delivers 576 fresh keystream bits (the width of the masked
+ML-KEM CBD bank, `CBD_MASK_RAND_W`). Bits `[95:0]` feed the
 sampler, `decompress` and the first `skdecode` splitter; bits `[191:96]` feed
 the second `skdecode` splitter. The PRNG is re-seeded together with the LFSRs
 and is cleared by zeroize. After the seed-load cycle it runs 1152 warm-up
-steps (three cycles) and then registers its first output, so `ready_o` rises
-five cycles after the seed-load cycle. The splitter registers the mask one
-cycle later, so a splitter may take its first input word six cycles after the
+steps (two cycles) and then registers its first output, so `ready_o` rises
+four cycles after the seed-load cycle. The splitter registers the mask one
+cycle later, so a splitter may take its first input word five cycles after the
 seed-load cycle at the earliest; `MaskPrngReadyOnSplit_A` checks this in
 simulation.
 

@@ -176,8 +176,8 @@ the following hold:
     propagation or sharing of random bits between gadgets beyond what the RTL
     specifies).
 
-The gadgets rely on the mask PRNG (`abr_mlkem_mask_prng`) delivering 384 fresh
-bits every cycle; synthesis must not alter it or its connections.
+The gadgets rely on the mask PRNG (`abr_mlkem_mask_prng`) delivering 576 fresh
+bits (`CBD_MASK_RAND_W`) every cycle; synthesis must not alter it or its connections.
 
 ## Masking Seed Chain
 

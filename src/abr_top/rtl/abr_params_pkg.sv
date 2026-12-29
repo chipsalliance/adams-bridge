@@ -225,6 +225,8 @@ package abr_params_pkg;
   parameter MLKEM_N = 256;
   parameter MLKEM_K = 4;
   parameter MLKEM_ETA = 2;
+  //eta1 = 3 only for ML-KEM-512; eta2 is always 2
+  parameter MLKEM_ETA1_MAX = 3;
 
   parameter COEFF_PER_CLK = 4;
 
