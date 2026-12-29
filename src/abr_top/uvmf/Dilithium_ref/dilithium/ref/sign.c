@@ -356,11 +356,10 @@ rej:
   shake256_absorb(&state, sig, K*POLYW1_PACKEDBYTES);
   shake256_finalize(&state);
   // shake256_squeeze(sig, SEEDBYTES, &state);
-  // Updated because we use 512-bit output
-  shake256_squeeze(sig, CRHBYTES, &state);
+  // c~ is lambda/4 bytes long
+  shake256_squeeze(sig, CTILDEBYTES, &state);
 #if DEBUG == 1
-  print_hex("~c1", sig, SEEDBYTES);
-  print_hex("~c2", sig+SEEDBYTES, SEEDBYTES);
+  print_hex("~c", sig, CTILDEBYTES);
 #endif
   poly_challenge(&cp, sig);
 #if DEBUG == 1
@@ -426,7 +425,7 @@ rej:
 
   /* Write signature */
   pack_sig(sig, sig, &z, &h);
-  *siglen = CRYPTO_BYTES+SEEDBYTES;
+  *siglen = CRYPTO_BYTES;
   return 0;
 }
 
@@ -456,8 +455,8 @@ int crypto_sign(uint8_t *sm,
   size_t i;
 
   for(i = 0; i < mlen; ++i)
-    sm[CRYPTO_BYTES +SEEDBYTES + mlen - 1 - i] = m[mlen - 1 - i];
-  crypto_sign_signature(sm, smlen, sm + CRYPTO_BYTES+SEEDBYTES, rnd, mlen, sk);
+    sm[CRYPTO_BYTES + mlen - 1 - i] = m[mlen - 1 - i];
+  crypto_sign_signature(sm, smlen, sm + CRYPTO_BYTES, rnd, mlen, sk);
   *smlen += mlen;
   return 0;
 }
@@ -487,14 +486,14 @@ int crypto_sign_verify(const uint8_t *sig,
   uint8_t mu[CRHBYTES];
   // uint8_t c[SEEDBYTES];
   // uint8_t c2[SEEDBYTES];
-  uint8_t c[SEEDBYTES*2];
-  uint8_t c2[SEEDBYTES*2];
+  uint8_t c[CTILDEBYTES];
+  uint8_t c2[CTILDEBYTES];
   poly cp;
   polyvecl mat[K], z;
   polyveck t1, w1, h;
   keccak_state state;
 
-  if(siglen != (CRYPTO_BYTES+SEEDBYTES))
+  if(siglen != CRYPTO_BYTES)
     return -1;
 
   unpack_pk(rho, &t1, pk);
@@ -569,8 +568,8 @@ int crypto_sign_verify(const uint8_t *sig,
   shake256_absorb(&state, buf, K*POLYW1_PACKEDBYTES);
   shake256_finalize(&state);
   // shake256_squeeze(c2, SEEDBYTES, &state);
-  shake256_squeeze(c2, SEEDBYTES*2, &state);
-  for(i = 0; i < SEEDBYTES*2; ++i)
+  shake256_squeeze(c2, CTILDEBYTES, &state);
+  for(i = 0; i < CTILDEBYTES; ++i)
     if(c[i] != c2[i])
     {
       printf("Mismatch c[%d] = %d, while c[%d] = %d\n", i,c[i], i, c2[i]);
@@ -602,22 +601,21 @@ int crypto_sign_open(uint8_t *m,
 {
   size_t i;
 
-  if(smlen < CRYPTO_BYTES+SEEDBYTES)
+  if(smlen < CRYPTO_BYTES)
     goto badsig;
 
-  *mlen = smlen - (CRYPTO_BYTES+SEEDBYTES);
-  // printf("the message lenght is %d and smlen (%d) - CRYPTO_BYTES+SEEDBYTES(%d) \n",*mlen, smlen, (CRYPTO_BYTES+SEEDBYTES));
+  *mlen = smlen - CRYPTO_BYTES;
   // int crypto_sign_verify(const uint8_t *sig,
   //                      size_t siglen,
   //                      const uint8_t *m,
   //                      size_t mlen,
   //                      const uint8_t *pk)
-  if(crypto_sign_verify(sm, CRYPTO_BYTES+SEEDBYTES, sm + SEEDBYTES +CRYPTO_BYTES, *mlen, pk))
+  if(crypto_sign_verify(sm, CRYPTO_BYTES, sm + CRYPTO_BYTES, *mlen, pk))
     goto badsig;
   else {
     /* All good, copy msg, return 0 */
     for(i = 0; i < *mlen; ++i)
-      m[i] = sm[CRYPTO_BYTES+SEEDBYTES + i];
+      m[i] = sm[CRYPTO_BYTES + i];
     return 0;
   }
 

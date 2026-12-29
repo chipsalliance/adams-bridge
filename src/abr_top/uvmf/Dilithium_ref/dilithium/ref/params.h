@@ -3,13 +3,6 @@
 
 #include "config.h"
 
-/*
- * sign.c fixes c~ at SEEDBYTES*2 (64 bytes) for every DILITHIUM_MODE. FIPS 204
- * uses lambda/4 bytes of c~: 32 for ML-DSA-44 and 48 for ML-DSA-65. Signatures
- * built with DILITHIUM_MODE 2 or 3 therefore do not match FIPS 204 and must not
- * be used as ML-DSA-44/65 reference vectors. Key generation is not affected.
- */
-
 #define SEEDBYTES 32
 #define CRHBYTES 64
 #define N 256
@@ -22,6 +15,7 @@
 #define L 4
 #define ETA 2
 #define TAU 39
+#define CTILDEBYTES 32
 #define BETA 78
 #define GAMMA1 (1 << 17)
 #define GAMMA2 ((Q-1)/88)
@@ -32,6 +26,7 @@
 #define L 5
 #define ETA 4
 #define TAU 49
+#define CTILDEBYTES 48
 #define BETA 196
 #define GAMMA1 (1 << 19)
 #define GAMMA2 ((Q-1)/32)
@@ -42,6 +37,7 @@
 #define L 7
 #define ETA 2
 #define TAU 60
+#define CTILDEBYTES 64
 #define BETA 120
 #define GAMMA1 (1 << 19)
 #define GAMMA2 ((Q-1)/32)
@@ -77,6 +73,7 @@
                                + L*POLYETA_PACKEDBYTES \
                                + K*POLYETA_PACKEDBYTES \
                                + K*POLYT0_PACKEDBYTES)
-#define CRYPTO_BYTES (SEEDBYTES + L*POLYZ_PACKEDBYTES + POLYVECH_PACKEDBYTES)
+// c~ is lambda/4 bytes (FIPS 204 Table 1), so the signature size depends on the mode
+#define CRYPTO_BYTES (CTILDEBYTES + L*POLYZ_PACKEDBYTES + POLYVECH_PACKEDBYTES)
 
 #endif

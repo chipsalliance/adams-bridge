@@ -47,6 +47,8 @@ package mldsa_sequences_pkg;
   `include "src/ML_DSA_randomized_two_verif_on_fail_sequence.svh"
   `include "src/ML_DSA_randomized_h_decode_fail_sequence.svh"
   `include "src/ML_DSA_randomized_all_sequence.svh"
+  `include "src/ML_DSA_44_randomized_all_sequence.svh"
+  `include "src/ML_DSA_65_randomized_all_sequence.svh"
   `include "src/ML_DSA_keygen_KATs_sequence.svh"
   `include "src/ML_DSA_44_keygen_KATs_sequence.svh"
   `include "src/ML_DSA_65_keygen_KATs_sequence.svh"

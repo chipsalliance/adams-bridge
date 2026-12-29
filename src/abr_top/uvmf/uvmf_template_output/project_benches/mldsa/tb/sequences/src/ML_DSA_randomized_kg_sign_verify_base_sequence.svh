@@ -10,33 +10,26 @@
 //
 // Why this exists
 // ---------------
-// Every other randomized ML-DSA test (ML_DSA_randomized_all and friends)
-// leaves MLDSA_CTRL.PARAM_SET at its reset value, so all randomized ML-DSA
-// stimulus in the bench runs at category 5. ML-DSA-44 and ML-DSA-65 were
-// covered only by fixed known-answer vectors, which means a datapath that is
-// wrong for one particular secret - a rejection-rate dependent sampler bug, a
-// hint that only overflows for some w1, a c~ width that only matters when the
-// top bytes happen to be nonzero - would never have been hit at those sets.
-// ML-KEM already had randomized round trips at all three of its parameter sets
-// (ML_KEM_512/768/1024_kg_encaps_decaps); this closes the same hole on the
-// signature side.
+// Fixed known-answer vectors alone would miss a datapath that is wrong for one
+// particular secret - a rejection-rate dependent sampler bug, a hint that only
+// overflows for some w1, a c~ width that only matters when the top bytes happen
+// to be nonzero. ML-KEM has randomized round trips at all three of its
+// parameter sets (ML_KEM_512/768/1024_kg_encaps_decaps); this covers the same
+// ground on the signature side at every ML-DSA parameter set.
 //
-// Why it is a self check and not a known-answer test
-// --------------------------------------------------
-// The in-tree C Dilithium reference is hardcoded to the category-5 c~ and tr
-// sizing for every DILITHIUM_MODE (see the warning block in
-// Dilithium_ref/dilithium/ref/params.h), so it cannot act as a golden model at
-// ML-DSA-44 or ML-DSA-65. Rather than bind randomized stimulus to a reference
-// that cannot follow it, this sequence checks the property that does not need
-// one: a signature the hardware produced over a random seed and a random
-// message must verify back in the hardware, and MLDSA_VERIFY_RES must
-// reproduce c~ exactly. The fixed ML-DSA-44/65 KAT tests still pin
-// absolute correctness against FIPS 204; this pins self consistency across
-// random secrets.
+// Why it is a self check
+// ----------------------
+// This sequence checks the property that needs no reference model: a
+// signature the hardware produced over a random seed and a random message must
+// verify back in the hardware, and MLDSA_VERIFY_RES must reproduce c~ exactly.
+// It complements ML_DSA_44/65_randomized_all and ML_DSA_randomized_all, which
+// compare the hardware against the C reference through the predictor, and the
+// fixed KAT tests, which pin absolute correctness against FIPS 204.
 //
 // What each iteration checks
 //   1. KEYGEN+SIGN over a random seed and random message at the selected set
-//   2. MLDSA_SIGNATURE and MLDSA_PUBKEY read zero past their FIPS 204 length
+//   2. Every MLDSA_SIGNATURE and MLDSA_PUBKEY dword wholly past the FIPS 204
+//      length reads zero
 //   3. MLDSA_PRIVKEY_OUT reads zero - the keygen+sign privkey lock holds
 //   4. The signature verifies back with hardware mu derivation
 //   5. MLDSA_VERIFY_RES equals c~ and reads zero above the c~ length
