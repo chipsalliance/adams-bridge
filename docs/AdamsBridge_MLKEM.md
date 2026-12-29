@@ -1059,7 +1059,12 @@ The configurable design reduces hardware redundancy by allowing a single samplin
 
 # Compress/Decompress 
 
-The compression stage in ML-KEM takes full 12-bit polynomial coefficients and reduces them to a smaller representation of d bits, where d varies depending on the compression level. This design explicitly supports d values of 1, 5, 11, and 12. The value d = 12 is used to implement the byte encode and byte decode functions of the ML-KEM algorithm. This compression is a lossy operation that approximates a division by q \= 3329, mapping each coefficient in Zq to a smaller domain suitable for compact ciphertext encoding. In hardware, this typically requires multiplication by a scaling factor, followed by division and rounding operations that are expensive in terms of logic and latency.
+The compression stage in ML-KEM takes full 12-bit polynomial coefficients and reduces them to a smaller representation of d bits, where d varies depending on the compression level. This design explicitly supports d values of 1, 4, 5, 10, 11, and 12.
+The active d for the ciphertext is selected from the parameter set at runtime:
+`d_u` is 11 for ML-KEM-1024 and 10 for ML-KEM-512/768, and `d_v` is 5 for
+ML-KEM-1024 and 4 for ML-KEM-512/768 (see `mlkem_du_of` / `mlkem_dv_of` in
+`abr_params_pkg.sv`, and the `compress1/4/5/10/11/12` encodings in
+`compress_defines_pkg.sv`). The value d = 12 is used to implement the byte encode and byte decode functions of the ML-KEM algorithm. This compression is a lossy operation that approximates a division by q \= 3329, mapping each coefficient in Zq to a smaller domain suitable for compact ciphertext encoding. In hardware, this typically requires multiplication by a scaling factor, followed by division and rounding operations that are expensive in terms of logic and latency.
 
 ![](./images/MLKEM/image13.png)
 

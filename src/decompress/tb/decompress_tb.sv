@@ -64,6 +64,8 @@ module decompress_tb
         check_mode(DECOMPRESS5, 5);
         check_mode(DECOMPRESS11, 11);
         check_mode(DECOMPRESS12, 12);
+        check_mode(DECOMPRESS4, 4);
+        check_mode(DECOMPRESS10, 10);
         if (error_ctr != 0) begin
             $fatal(1, "* TESTCASE FAILED: %0d checks, error_ctr = %0d", check_ctr, error_ctr);
         end

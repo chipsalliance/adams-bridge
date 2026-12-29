@@ -391,6 +391,7 @@ module abr_top
   localparam int CT_EQ_RAND_W = COEFF_PER_CLK + (2*COEFF_PER_CLK-1);
   localparam int CT_RAND_W = IVAL_RAND_W + CT_EQ_RAND_W;
   logic mlkem_ct_check;
+  logic [2:0] mlkem_k;
   logic ct_busy, ct_result_valid, ct_eq_s0, ct_eq_s1;
   // Masked message decode (decaps m'), see g_ct_check.
   localparam int DEC_WI_W   = $clog2(MLKEM_N/ABR_REG_WIDTH);
@@ -625,6 +626,7 @@ abr_ctrl_inst
   .compress_num_poly_o(compress_num_poly),
   .compress_compare_mode_o(compress_compare_mode),
   .mlkem_ct_check_o(mlkem_ct_check),
+  .mlkem_k_o(mlkem_k),
   .mlkem_ct_result_valid_i(ct_result_valid),
   .mlkem_ct_eq_s0_i(ct_eq_s0),
   .mlkem_ct_eq_s1_i(ct_eq_s1),
@@ -2069,22 +2071,18 @@ generate if (MASKING_EN) begin : g_ct_check
     .rand_i         (mask_prng_rand[0 +: IVAL_RAND_W])
   );
 
-  // DU = 11 and DV = 5 below are the ML-KEM-1024 compression degrees.
-  if (MLKEM_K != 4) begin : gen_ct_k_check
-    $error("ct_check DU/DV assume ML-KEM-1024 (MLKEM_K = 4)");
-  end
-
   abr_mlkem_masked_ct_check #(
     .Q          (MLKEM_Q),
     .QW         (MLKEM_Q_WIDTH),
     .LANES      (COEFF_PER_CLK),
     .SLOT_W     (REG_SIZE),
     .WORD_W     (ABR_REG_WIDTH),
-    .DU         (11),
-    .DV         (5),
-    .MODE_DU    (2'(compress_defines_pkg::compress11)),
-    .MODE_DV    (2'(compress_defines_pkg::compress5)),
-    .EXP_BEATS  ((MLKEM_K + 1) * (MLKEM_N / COEFF_PER_CLK)),
+    .N          (MLKEM_N),
+    .MODE_W     ($bits(compress_mode_t)),
+    .MODE_DU11  (compress_mode_t'(compress_defines_pkg::compress11)),
+    .MODE_DV5   (compress_mode_t'(compress_defines_pkg::compress5)),
+    .MODE_DU10  (compress_mode_t'(compress_defines_pkg::compress10)),
+    .MODE_DV4   (compress_mode_t'(compress_defines_pkg::compress4)),
     // Share beats arrive one SRAM read ahead of their ciphertext codes; the
     // peak occupancy is SRAM_LATENCY + 4 beats. Three spare entries, 8 at the
     // default latency.
@@ -2097,6 +2095,7 @@ generate if (MASKING_EN) begin : g_ct_check
     .cmp_enable_i   (compress_enable),
     .cmp_done_i     (compress_done),
     .cmp_mode_i     (compress_mode),
+    .k_i            (mlkem_k),
     .share_valid_i  (compress_mem_rd_data_valid),
     .share0_i       (ct_share0),
     .share1_i       (ct_share1),

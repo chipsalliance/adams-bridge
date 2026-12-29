@@ -137,6 +137,12 @@ module fv_decompress_constraints
         (pi_src_base_addr + fv_api_req_num) <= 32'h3fff
     );
 
+    // The properties model the category 5 decompression rates only (fv_api_req_num
+    // above counts no work for the other encodings), so pin the mode to those.
+    assume_mode_cat5: assume property (
+        pi_mode inside {DECOMPRESS1, DECOMPRESS5, DECOMPRESS11, DECOMPRESS12}
+    );
+
     // poly_num cannot be zero
     assume_num_poly_not_zero: assume property (disable iff(!pi_reset_n || pi_zeroize)
         pi_decompress_enable
