@@ -183,6 +183,7 @@ ${ADAMSBRIDGE_ROOT}/src/decompress/rtl/decompress_ctrl.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_mem_if.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_mem_top.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_seq.sv
+${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_seq_vec.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_ctrl.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_top.sv
 ${ADAMSBRIDGE_ROOT}/src/abr_top/rtl/abr_reg.sv

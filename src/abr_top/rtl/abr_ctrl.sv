@@ -508,7 +508,14 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic             param_set_unsupported;
   logic             cmd_set_rejected;
   logic             mldsa_cmd_admit, mlkem_cmd_admit;
+  logic [3:0] mldsa_k, mldsa_l;
   abr_seq_instr_t abr_instr_o, abr_instr;
+  abr_vec_ctrl_t  abr_vec_o;
+  abr_seq_instr_t abr_instr_ds;
+  logic           abr_row_skip;
+  logic [3:0]     vec_k_active, vec_l_active;
+  logic [3:0]     mldsa_k_seq, mldsa_l_seq, mlkem_k_seq;
+  logic           abr_pc_is_mlkem;
 
   logic msg_done;
   logic msg_last;
@@ -598,6 +605,9 @@ always_comb kv_mlkem_seed_data_present = '0;
   logic [SRAM_LATENCY:0][1:0] skdecode_re_bank;
   logic [1:0][SK_MEM_BANK_ADDR_W:0] skdecode_rdaddr;
 
+  logic [3:0] mlkem_k_active;
+  logic [ABR_OPR_WIDTH-1:0] mldsa_pk_bytes, mlkem_ek_bytes, mlkem_ct_bytes;
+  logic [ABR_OPR_WIDTH-1:0] mldsa_s1s2_dwords;
   logic [SK_MEM_BANK_ADDR_W:0] mlkem_api_dk_addr;
   logic [SK_MEM_BANK_ADDR_W:0] mlkem_api_dk_mem_addr;
   logic [5:0] mlkem_api_dk_reg_addr;
@@ -928,6 +938,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   assign api_sk_mem_waddr = api_sk_waddr - 'd32;
   assign api_sk_mem_raddr = api_sk_raddr - 'd32;
 
+  always_comb mlkem_k_active       = 4'(mlkem_k_of(mlkem_param_set));
   always_comb mlkem_api_dk_rd_vld = abr_reg_hwif_out.MLKEM_DECAPS_KEY.req & ~abr_reg_hwif_out.MLKEM_DECAPS_KEY.req_is_wr & 
                                     mlkem_valid_reg & ~mlkem_dk_lock;
 
@@ -1487,7 +1498,8 @@ always_comb kv_mlkem_seed_data_present = '0;
       kappa_reg <= '0;
     end
     else if (update_kappa) begin
-      kappa_reg <= kappa_reg + 7;
+      //kappa advances by l masks per signing attempt (7 for ML-DSA-87)
+      kappa_reg <= kappa_reg + 16'(mldsa_l);
     end
   end
   
@@ -1665,14 +1677,18 @@ end
   always_ff @(posedge clk or negedge rst_b) begin
     if(!rst_b) begin
       abr_prog_cntr <= ABR_RESET;
+      abr_pc_is_mlkem <= (ABR_RESET >= MLKEM_KG_S);
     end
     else if(zeroize) begin
       abr_prog_cntr <= ABR_ZEROIZE;
+      abr_pc_is_mlkem <= (ABR_ZEROIZE >= MLKEM_KG_S);
     end
     else if (error_flag_reg) begin
       abr_prog_cntr <= ABR_ERROR;
+      abr_pc_is_mlkem <= (ABR_ERROR >= MLKEM_KG_S);
     end else begin
       abr_prog_cntr <= abr_prog_cntr_nxt;
+      abr_pc_is_mlkem <= (abr_prog_cntr_nxt >= MLKEM_KG_S);
     end
   end
 
@@ -1754,9 +1770,12 @@ end
           end
           default : begin
             //A rejected command goes straight to ABR_ERROR, so READY drops on
-            //the same cycle it would have for a dispatched command.
+            //the same cycle it would have for a dispatched command. The ROMs
+            //stay enabled so both load the ABR_ERROR row: abr_seq_vec holds
+            //its last word while disabled, and ABR_ERROR would otherwise carry
+            //the row annotation of an earlier command.
             abr_prog_cntr_nxt = cmd_set_rejected ? ABR_ERROR : ABR_RESET;
-            abr_seq_en = 0;
+            if (!cmd_set_rejected) abr_seq_en = 0;
             external_mu_mode_nxt = 0;
           end
         endcase
@@ -1924,6 +1943,9 @@ end
     mldsa_param_set = mldsa_param_set_fwd ? mldsa_param_set_req : mldsa_param_set_reg;
     mlkem_param_set = mlkem_param_set_fwd ? mlkem_param_set_req : mlkem_param_set_reg;
   end
+
+  always_comb mldsa_k         = 4'(mldsa_k_of(mldsa_param_set));
+  always_comb mldsa_l         = 4'(mldsa_l_of(mldsa_param_set));
 
   always_comb begin
     sampler_mode_o = ABR_SAMPLER_NONE;
@@ -2483,6 +2505,98 @@ abr_seq abr_seq_inst
   .data_o(abr_instr_o)
 );
 
+//Row annotation, addressed in lockstep with the instruction ROM.
+abr_seq_vec abr_seq_vec_inst
+(
+  .clk(clk),
+
+  .en_i(abr_seq_en),
+  .addr_i(abr_prog_cntr_nxt),
+  .data_o(abr_vec_o)
+);
+
+//Instruction issue reads the latched parameter sets. They differ from the
+//forwarded ones only in ABR_RESET, where the issued instruction is zero, so this
+//is cycle-exact and keeps zeroize and the forwarding mux off the issue path.
+always_comb mldsa_k_seq = 4'(mldsa_k_of(mldsa_param_set_reg));
+always_comb mldsa_l_seq = 4'(mldsa_l_of(mldsa_param_set_reg));
+always_comb mlkem_k_seq = 4'(mlkem_k_of(mlkem_param_set_reg));
+
+//The ML-KEM program occupies the tail of the sequencer ROM, so the active row
+//counts can be selected from the program counter alone. abr_pc_is_mlkem is a
+//registered copy of (abr_prog_cntr >= MLKEM_KG_S), updated with the counter.
+always_comb vec_k_active = abr_pc_is_mlkem ? mlkem_k_seq : mldsa_k_seq;
+always_comb vec_l_active = abr_pc_is_mlkem ? mlkem_k_seq : mldsa_l_seq;
+
+//Recompute the ExpandS domain separators. For category 5 this reproduces the
+//ROM values exactly (s1 -> 0..6, s2 -> 7..14), so the override is inert there.
+always_comb begin
+  abr_instr_ds = abr_instr_o;
+  unique case (abr_vec_o.ds)
+    ABR_DS_ROW   : abr_instr_ds.imm = ABR_IMM_WIDTH'(abr_vec_o.row);
+    ABR_DS_L_ROW : abr_instr_ds.imm = ABR_IMM_WIDTH'(vec_l_active) + ABR_IMM_WIDTH'(abr_vec_o.row);
+    ABR_DS_K_ROW : abr_instr_ds.imm = ABR_IMM_WIDTH'(vec_k_active) + ABR_IMM_WIDTH'(abr_vec_o.row);
+    ABR_DS_2K_ROW: abr_instr_ds.imm = ABR_IMM_WIDTH'({vec_k_active,1'b0}) + ABR_IMM_WIDTH'(abr_vec_o.row);
+    default      : abr_instr_ds.imm = abr_instr_o.imm;
+  endcase
+  //The three whole-key hashes (tr = H(pk), H(ek), and the decaps re-hash of the
+  //ciphertext) stream a key-sized byte count, so their length has to follow the
+  //parameter set. Neither field on its own is a safe tag: EK_NUM_BYTES and
+  //CT_NUM_BYTES are both 392*4, and operand1 doubles as a memory offset on
+  //arithmetic rows, where a small base could collide with a source ID. The pair
+  //is unique - MLDSA_PK_REG_ID at MLDSA_KG_S+101 and MLDSA_VERIFY_H_TR,
+  //MLKEM_EK_REG_ID at MLKEM_KG_S+44, MLKEM_DECAPS_S+5 and MLKEM_ENCAPS_S+7, and
+  //MLKEM_CIPHERTEXT_ID at MLKEM_DECAPS_CHK+1 are the only rows carrying both the
+  //ID and the matching length. Category 5 substitutes the identical value.
+  unique case ({abr_instr_o.operand1, abr_instr_o.length})
+    {ABR_OPR_WIDTH'(MLDSA_PK_REG_ID),     ABR_OPR_WIDTH'(PUBKEY_NUM_BYTES)} : abr_instr_ds.length = mldsa_pk_bytes;
+    {ABR_OPR_WIDTH'(MLKEM_EK_REG_ID),     ABR_OPR_WIDTH'(EK_NUM_BYTES)}     : abr_instr_ds.length = mlkem_ek_bytes;
+    {ABR_OPR_WIDTH'(MLKEM_CIPHERTEXT_ID), ABR_OPR_WIDTH'(CT_NUM_BYTES)}     : abr_instr_ds.length = mlkem_ct_bytes;
+    default                                                                 : abr_instr_ds.length = abr_instr_o.length;
+  endcase
+  //power2round appends t0 to the private key immediately after s1 || s2, whose
+  //length depends on l, k and eta. Category 5 reproduces MLDSA_SK_T0_OFFSET.
+  if (abr_instr_o.operand3 == MLDSA_SK_T0_OFFSET)
+    abr_instr_ds.operand3 = mldsa_s1s2_dwords;
+  //ByteEncode/Decode of a k-length vector carries its length in imm[10:8]. The
+  //scalar (v) forms encode 1 there and must not move. Category 5 encodes 4,
+  //which is already k, so the override is inert.
+  if (abr_pc_is_mlkem & (abr_vec_o.ds == ABR_DS_ROM) & (abr_instr_o.imm[10:8] == 3'd4))
+    abr_instr_ds.imm[10:8] = 3'(mlkem_k_seq);
+  //ML-DSA.KeyGen derives (rho, rho', K) from H(xi || IntegerToBytes(k,1) ||
+  //IntegerToBytes(l,1)) and ML-KEM.KeyGen derives (rho, sigma) from
+  //G(d || IntegerToBytes(k,1)). Both domain separators move with the parameter
+  //set and each occupies exactly one ROM row, so the destination register is a
+  //safe tag. Category 5 and ML-KEM-1024 reproduce the ROM values exactly.
+  if (abr_instr_o.operand3 == MLDSA_DEST_K_RHO_REG_ID)
+    abr_instr_ds.imm = ABR_IMM_WIDTH'({4'd0, mldsa_l_seq, 4'd0, mldsa_k_seq});
+  if (abr_instr_o.operand3 == MLKEM_DEST_RHO_SIGMA_REG_ID)
+    abr_instr_ds.imm = ABR_IMM_WIDTH'({8'd0, 4'd0, mlkem_k_seq});
+end
+
+always_comb mldsa_s1s2_dwords = ABR_OPR_WIDTH'(32'd8 * (32'(mldsa_l_seq) + 32'(mldsa_k_seq)) *
+                                              32'(mldsa_eta_of(mldsa_param_set_reg) == 4 ? 4 : 3));
+
+//pk = rho || ByteEncode10(t1)   -> 32 + 320*k bytes
+//ek = ByteEncode12(t_hat) || rho -> 384*k + 32 bytes
+//c  = ByteEncode_du(u) || ByteEncode_dv(v) -> 32*(du*k + dv) bytes
+always_comb mldsa_pk_bytes = ABR_OPR_WIDTH'((32'(mldsa_k_seq) * 32'd320) + 32'd32);
+always_comb mlkem_ek_bytes = ABR_OPR_WIDTH'((32'(mlkem_k_seq) * 32'd384) + 32'd32);
+always_comb mlkem_ct_bytes = ABR_OPR_WIDTH'(32'd32 * ((mlkem_du_of(mlkem_param_set_reg) * 32'(mlkem_k_seq)) +
+                                                      mlkem_dv_of(mlkem_param_set_reg)));
+
+//A row outside the active (k, l) is issued as a NOP. It still costs a cycle,
+//which keeps the program counter arithmetic and every branch target unchanged.
+always_comb begin
+  unique case (abr_vec_o.bound)
+    ABR_ROW_LT_L  : abr_row_skip = (abr_vec_o.row >= vec_l_active);
+    ABR_ROW_LT_K  : abr_row_skip = (abr_vec_o.row >= vec_k_active);
+    ABR_ROW_MAT_A : abr_row_skip = (abr_instr_o.imm[15:8] >= 8'(vec_k_active)) |
+                                   (abr_instr_o.imm[7:0]  >= 8'(vec_l_active));
+    default       : abr_row_skip = 1'b0;
+  endcase
+end
+
 //NTT gasket — single command output
 //Check if ntt is being enabled in this clock also
 always_comb begin
@@ -2511,7 +2625,7 @@ always_comb recombine_mode_o =
     (abr_instr.opcode.ntt_en & (abr_instr.opcode.mode.ntt_mode == MLKEM_PWS)) |
     (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS));
 
-always_comb abr_instr = ((abr_prog_cntr == ABR_ZEROIZE) | (abr_prog_cntr == ABR_RESET)) ? '0 : abr_instr_o;
+always_comb abr_instr = ((abr_prog_cntr == ABR_ZEROIZE) | (abr_prog_cntr == ABR_RESET) | abr_row_skip) ? '0 : abr_instr_ds;
 
 always_ff @(posedge clk or negedge rst_b) begin
   if (!rst_b) begin
@@ -2769,6 +2883,15 @@ always_comb zeroize_mem_o.addr = zeroize_mem_addr;
   `ABR_ASSERT(ERR_REJECTED_CMD_ISSUED,
               (cmd_set_rejected & (abr_prog_cntr == ABR_RESET) & ~zeroize) |=>
                 (abr_instr.opcode == ABR_UOP_NOP), clk, !rst_b)
+
+  //Instruction issue reads the latched sets and a registered ML-KEM region
+  //flag. Forwarding only happens in ABR_RESET, where the issued instruction is
+  //zero, and the flag always matches the program counter, so neither changes
+  //what is issued.
+  `ABR_ASSERT(ERR_PARAM_SET_FWD_OUTSIDE_RESET,
+              (mldsa_param_set_fwd | mlkem_param_set_fwd) |-> (abr_prog_cntr == ABR_RESET), clk, !rst_b)
+  `ABR_ASSERT(ERR_PC_IS_MLKEM_MISMATCH,
+              abr_pc_is_mlkem == (abr_prog_cntr >= MLKEM_KG_S), clk, !rst_b)
 
 `ifdef CALIPTRA
   `ABR_ASSERT_STABLE(ERR_ABR_MLDSA_SEED_RD_CTRL_NOT_STABLE, kv_mldsa_seed_read_ctrl_reg, clk, (!rst_b || (abr_prog_cntr == ABR_RESET)) )
