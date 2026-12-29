@@ -65,7 +65,7 @@ module compress_top
     always_comb compress_done = compress_busy & read_done & ~(mem_rd_data_valid | (|api_rw_en) | (|buffer_valid));
     always_comb compare_failed = compress_done & compare_failure;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             compress_busy <= '0;
             compare_failure <= '0;
@@ -162,7 +162,7 @@ module compress_top
       );
 
     //Compute API write address
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             api_rw_addr <= '0;
         end
@@ -190,7 +190,7 @@ module compress_top
     
 generate
   for (genvar g_stage = 1; g_stage <= SRAM_LATENCY; g_stage++) begin : buffer_stage
-    always_ff@(posedge clk or negedge reset_n) begin
+    always_ff@(posedge clk) begin
         if (!reset_n) begin
             buffer_valid[g_stage] <= '0;
             buffer_data[g_stage] <= '0;

@@ -58,7 +58,7 @@ module power2round_top
 
     logic sk_buff_valid;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_data_reg <= '0;
         end
@@ -90,7 +90,7 @@ module power2round_top
 
     generate
         for (genvar i = 0; i < 8; i++) begin
-            always_ff @(posedge clk or negedge reset_n) begin
+            always_ff @(posedge clk) begin
                 if (!reset_n) begin
                     r0_packed_reg[i] <= '0;
                     r1_reg[i] <= '0;
@@ -107,7 +107,7 @@ module power2round_top
         end
     endgenerate
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_data_reg_valid <= '0;
             r_valid <= '0;

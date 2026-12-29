@@ -83,7 +83,7 @@ module abr_rd_lat_buffer
     buffer_d = buffer_shift | buffer_wr_data_shift;
   end
 
-  always_ff @(posedge clk or negedge rst_b) begin
+  always_ff @(posedge clk) begin
     if (!rst_b) begin
       buffer <= '0;
       wr_ptr <= '0;

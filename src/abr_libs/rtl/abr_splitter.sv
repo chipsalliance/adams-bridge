@@ -76,7 +76,7 @@ module abr_splitter
     // add_sub_mod: res_o is combinationally valid 1 cycle after add_en_i.
     // This register captures it, giving 2-cycle total latency matching
     // the 2-stage rand/DV/addr delay chain in the producer.
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             for (int idx = 0; idx < COEFF_PER_CLK; idx++) share1_coeff_reg[idx] <= '0;
         else if (zeroize)
@@ -110,7 +110,7 @@ module abr_splitter
             assign rand_reduced[i] = mode ? NTT_REG_SIZE'(kem_prod[REG_SIZE +: MLKEM_REG_SIZE])
                                           : ((rand_raw[i] >= prime) ? (rand_raw[i] - prime) : rand_raw[i]);
 
-            always_ff @(posedge clk or negedge reset_n) begin
+            always_ff @(posedge clk) begin
                 if (!reset_n)
                     rand_red_q[i] <= '0;
                 else if (zeroize)
@@ -137,7 +137,7 @@ module abr_splitter
             );
 
             // --- share0: the mask used for share1, delayed 2 cycles ---
-            always_ff @(posedge clk or negedge reset_n) begin
+            always_ff @(posedge clk) begin
                 if (!reset_n) begin
                     rand_d1[i] <= '0;
                     rand_d2[i] <= '0;

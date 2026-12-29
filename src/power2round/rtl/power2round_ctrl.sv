@@ -64,7 +64,7 @@ module power2round_ctrl
     always_comb skmem_wr_addr_nxt = skmem_wr_addr + 'h2;
     always_comb pk_wr_addr_nxt = pk_wr_addr + 'h1;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_rd_addr <= '0;
             mem_rd_addr_delay <= '0;
@@ -102,7 +102,7 @@ module power2round_ctrl
     assign last_pk_wr_addr = (pk_wr_addr == MAX_PK_ADDR);
 
     // READ FSM
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             read_fsm_state_ps <= T_RD_IDLE;
         else if (zeroize)
@@ -114,7 +114,7 @@ module power2round_ctrl
     // Pace the memory reads to never overflow the buffer
     // Ensures that buffer is always supplied
     // Rotate the pacer each clock we are reading
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             mem_rd_pace <= 13'b0101101011011;
         else if (zeroize)
@@ -144,7 +144,7 @@ module power2round_ctrl
     end
 
     // SK MEM WRITE FSM
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             sk_write_fsm_state_ps <= SK_WR_IDLE;
         else if (zeroize)
@@ -178,7 +178,7 @@ module power2round_ctrl
 
 
     // PK WRITE FSM
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             pk_write_fsm_state_ps <= PK_WR_IDLE;
         else if (zeroize)
@@ -229,7 +229,7 @@ module power2round_ctrl
 
     assign pk_t1_wren = pk_t1_wren_tmp;
     
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             done <= '0;
         else if (zeroize)

@@ -106,7 +106,7 @@ module makehint
     logic latch_hintsum_addr;
 
     //Busy flag
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             busy_reg <= '0;
         else if (zeroize)
@@ -118,7 +118,7 @@ module makehint
     //Keep count of index. Input is 4 coeffs per cycle. Have a vector that counts
     always_comb incr_index = mem_rd_data_valid;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             index_count <= '0;
         end
@@ -139,7 +139,7 @@ module makehint
 
     //Keep count of polynomial. 1 polynomial needs 64 memory addr accesses == 256 index count (0 to 255)
     //After each poly_done, record the last index into max_index_buffer
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             poly_count <= '0;
         else if (zeroize | makehint_done)
@@ -154,7 +154,7 @@ module makehint
         flush_buffer = (read_fsm_state_ps == MH_FLUSH_SBUF); //poly_last & poly_done; //TODO: check to make sure all indexes have been processed before this flag goes high
     end
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             poly_last_reg <= '0;
             flush_buffer_reg <= '0;
@@ -174,7 +174,7 @@ module makehint
     //-----------------------
     //Sample_data from sample buffer also gives this, but we don't know where the last index would be in the 4 bytes of data received from the buffer
     //Instead count 1s manually and store sum into max_index_buffer for every poly_done
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             hintsum <= '0;
         else if (zeroize | makehint_done)
@@ -189,7 +189,7 @@ module makehint
     //-----------------------
     always_comb max_index_buffer_rd = max_index_buffer_rd_lo | max_index_buffer_rd_mid | max_index_buffer_rd_hi;
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             max_index_buffer <= '0;
         else if (zeroize | makehint_done)
@@ -210,7 +210,7 @@ module makehint
 
     always_comb reg_wr_addr_nxt = latch_hintsum_addr ? (OMEGA/4) : reg_wr_addr + 'h1; //Latch hintsum dword addr at the end of hint processing
 
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             reg_wr_addr <= '0;
         end
@@ -227,7 +227,7 @@ module makehint
     //----------------------------
     //Read addr counter
     //----------------------------
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n) begin
             mem_rd_addr <= '0;
             z_rd_addr <= '0;
@@ -252,7 +252,7 @@ module makehint
     //Read fsm
     //----------------------------
     //State machine to control memory rd addr/en and buffer read
-    always_ff @(posedge clk or negedge reset_n) begin
+    always_ff @(posedge clk) begin
         if (!reset_n)
             read_fsm_state_ps <= MH_IDLE;
         else if (zeroize)

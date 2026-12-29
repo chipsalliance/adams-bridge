@@ -68,6 +68,10 @@ Internally, however, both wrappers connect to whichever module `` `ABR_PRIM_MODU
 
 **Any `<prefix>_flop` / `<prefix>_flop_en` technology-specific replacement must therefore expose its reset port as `rst_ni` (active-low), not `rst_b`.**
 
+## Synchronous Reset Architecture
+
+All Adams Bridge RTL flip-flops, generated CSR storage (`abr_reg`), and flop primitives (`abr_prim_generic_flop`, `abr_prim_generic_flop_en`, `abr_prim_sparse_fsm_flop`) use active-low synchronous resets sampled on the rising edge of `clk` (`rst_b`, `hard_reset_b`, `rst_ni`). Integrators must synchronize reset assertion and deassertion to `clk` and ensure `clk` is active (not gated) while reset is asserted. Technology-specific replacements for `abr_prim_generic_flop` and `abr_prim_generic_flop_en` must implement synchronous active-low reset behavior matching `abr_prim_generic_flop.sv`.
+
 ## Example: Technology-Specific Buffer
 
 The following example shows how to create a technology-specific wrapper for the `abr_prim_generic_buf` primitive.
