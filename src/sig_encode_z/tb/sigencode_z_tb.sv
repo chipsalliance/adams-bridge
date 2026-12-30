@@ -69,6 +69,7 @@ sigencode_z_top #(
     .clk(clk_tb),
     .reset_n(reset_n_tb),
     .zeroize(zeroize_tb),
+    .gamma1_17_i(1'b0),
     .src_base_addr(src_base_addr_tb),
     .mem_a_rd_req(mem_a_rd_req_tb),
     .mem_b_rd_req(mem_b_rd_req_tb),
