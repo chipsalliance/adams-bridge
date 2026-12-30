@@ -236,8 +236,8 @@ void unpack_sk(uint8_t rho[SEEDBYTES],
 **************************************************/
 // Updated because the sig was gettting only 256-bit c
 // Now, it gets 512-bit
-void pack_sig(uint8_t sig[CRYPTO_BYTES+SEEDBYTES],
-              const uint8_t c[SEEDBYTES+SEEDBYTES],
+void pack_sig(uint8_t sig[CRYPTO_BYTES],
+              const uint8_t c[CTILDEBYTES],
               const polyvecl *z,
               const polyveck *h)
 {
@@ -246,9 +246,9 @@ void pack_sig(uint8_t sig[CRYPTO_BYTES+SEEDBYTES],
   // for(i=0; i < SEEDBYTES; ++i)
   //   sig[i] = c[i];
   // sig += SEEDBYTES;
-  for(i=0; i < SEEDBYTES*2; ++i)
+  for(i=0; i < CTILDEBYTES; ++i)
     sig[i] = c[i];
-  sig += SEEDBYTES*2;
+  sig += CTILDEBYTES;
 
   for(i = 0; i < L; ++i)
     polyz_pack(sig + i*POLYZ_PACKEDBYTES, &z->vec[i]);
@@ -281,16 +281,16 @@ void pack_sig(uint8_t sig[CRYPTO_BYTES+SEEDBYTES],
 *
 * Returns 1 in case of malformed signature; otherwise 0.
 **************************************************/
-int unpack_sig(uint8_t c[SEEDBYTES*2],
+int unpack_sig(uint8_t c[CTILDEBYTES],
                polyvecl *z,
                polyveck *h,
                const uint8_t sig[CRYPTO_BYTES])
 {
   unsigned int i, j, k;
 
-  for(i = 0; i < SEEDBYTES*2; ++i)
+  for(i = 0; i < CTILDEBYTES; ++i)
     c[i] = sig[i];
-  sig += SEEDBYTES*2;
+  sig += CTILDEBYTES;
 
   for(i = 0; i < L; ++i)
     polyz_unpack(&z->vec[i], sig + i*POLYZ_PACKEDBYTES);

@@ -29,13 +29,61 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
     int value;
     // Create a queue to hold the tasks in a randomized order
     int order_array[3] = '{0, 1, 2}; // 0: keygen_sequence, 1: keygen_and_signing_sequence, 2: verification_sequence
-  
+
+    // Parameter set under test. The defaults select ML-DSA-87, the
+    // MLDSA_CTRL.PARAM_SET reset value; ML_DSA_44/65_randomized_all_sequence
+    // override them. Key and signature lengths follow FIPS 204 Table 2.
+    string     ps_name       = "ML-DSA-87";
+    bit [31:0] ps_ctrl       = 32'h0000_0000; // MLDSA_CTRL.PARAM_SET shifted into place
+    string     ref_cmd       = "test_dilithium5";
+    int        pk_dwords     = 648;
+    int        sk_dwords     = 1224;
+    int        sig_bytes     = 4627;
+    int        ctilde_dwords = 16;
 
   function new(string name = "");
     super.new(name);
   endfunction
 
+  function int sig_dwords();
+    return (sig_bytes + 3) / 4;
+  endfunction
+
+  // Reads the signature line of a reference signing output; the last dword is
+  // partial when the signature length is not a multiple of four bytes.
+  function void read_signature(int fd);
+    int rem_bytes = sig_bytes % 4;
+    read_line(fd, sig_dwords(), SIG);
+    if (rem_bytes != 0) SIG[sig_dwords()-1] = SIG[sig_dwords()-1] >> (8 * (4 - rem_bytes));
+  endfunction
+
+  // Runs the C reference built for the selected set. Its output file is
+  // deleted first, so a launch that fails cannot leave the result of an
+  // earlier operation to be read back as this one's.
+  function void run_ref(string args, string out_file);
+    int rc;
+    void'($system({"rm -f ", out_file}));
+    rc = $system($sformatf("./%s %s", ref_cmd, args));
+    if (rc != 0) begin
+      `uvm_error("REF_MODEL", $sformatf("./%s %s exited with status %0d", ref_cmd, args, rc))
+    end
+  endfunction
+
+  // Selects the parameter set before the verify inputs are written: the
+  // MLDSA_SIGNATURE layout depends on it. ML-DSA-87 is the reset value.
+  task write_param_set();
+    if (ps_ctrl == 0) return;
+    data = ps_ctrl;
+    reg_model.MLDSA_CTRL.write(status, data, UVM_FRONTDOOR, reg_model.default_map, this);
+    if (status != UVM_IS_OK) begin
+      `uvm_error("REG_WRITE", $sformatf("Failed to write MLDSA_CTRL"));
+    end else begin
+      `uvm_info("REG_WRITE", $sformatf("MLDSA_CTRL written with %0h to select %s", data, ps_name), UVM_LOW);
+    end
+  endtask
+
   virtual task body();
+    `uvm_info("ALL_SEQ", $sformatf("Parameter set is %s", ps_name), UVM_LOW);
     reg_model.reset();
 
     #400;
@@ -65,6 +113,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
   endtask
 
     task verification_sequence();
+      bit [31:0] exp_vres [];
       output_file = "./keygen_input_for_test.hex";
       input_file = "./keygen_output_for_test.hex";
       data =0;
@@ -91,7 +140,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       // Open the file for writing
       fd = $fopen(output_file, "w");
       if (fd == 0) begin
-          $display("ERROR: Failed to open file: %s", output_file);
+          `uvm_error("FILE_OPEN", $sformatf("Failed to open file: %s", output_file))
           return;
       end
       // Generate a random SEED array
@@ -106,7 +155,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       write_file(fd, 32/4, SEED); // Write 32-byte SEED to the file
       $fclose(fd);
       // Execute the key generation process
-      $system("./test_dilithium5 keygen_input_for_test.hex keygen_output_for_test.hex");
+      run_ref("keygen_input_for_test.hex keygen_output_for_test.hex", input_file);
 
       // Open the generated file for reading
       fd = $fopen(input_file, "r");
@@ -117,13 +166,15 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       // Skip the two lines (KeyGen command and PK in output)
       void'($fgets(line, fd));
       void'($sscanf(line, "%02x\n", value));
-      read_line(fd, 648, PK); // Read 2592-byte Public Key to the file
+      read_line(fd, pk_dwords, PK); // Read the Public Key from the file
       // Read the secret key (SK) from the file into the SK array
-      read_line(fd, 1224, SK);
+      read_line(fd, sk_dwords, SK);
       $fclose(fd);
 
+      write_param_set();
+
       // Writing the PK into the MLDSA_PUBKEY register array
-      for (int i = 0; i < reg_model.MLDSA_PUBKEY.m_mem.get_size(); i++) begin
+      for (int i = 0; i < pk_dwords; i++) begin
           reg_model.MLDSA_PUBKEY.m_mem.write(status, i, PK[i], UVM_FRONTDOOR, reg_model.default_map, this);
           if (status != UVM_IS_OK) begin
               `uvm_error("REG_WRITE", $sformatf("Failed to write MLDSA_PUBKEY[%0d]", i));
@@ -138,7 +189,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       // Open the file for writing
       fd = $fopen(output_file, "w");
       if (fd == 0) begin
-        $display("ERROR: Failed to open file: %s", output_file);
+        `uvm_error("FILE_OPEN", $sformatf("Failed to open file: %s", output_file))
         return;
       end
       $fwrite(fd, "%02X\n", 1); // Signature generation cmd
@@ -150,9 +201,9 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
         MSG[i] = data;
       end
       write_file(fd, 16, MSG); // Write 64-byte Message to the file
-      write_file(fd, 1224, SK); // Write 4864-byte Secret Key to the file
+      write_file(fd, sk_dwords, SK); // Write the Secret Key to the file
       $fclose(fd);
-      $system("./test_dilithium5 signing_input_for_test.hex signing_ouput_for_test.hex");
+      run_ref("signing_input_for_test.hex signing_ouput_for_test.hex", input_file);
       // Open the file for reading
       fd = $fopen(input_file, "r");
       if (fd == 0) begin
@@ -167,8 +218,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       // Skip the second line
       void'($fgets(line, fd)); // Read a line from the file
       void'($sscanf(line, "%08x\n", value));
-      read_line(fd, 1157, SIG);// Read 4864-byte Signature to the file
-      SIG[1156] = SIG[1156] >> 8;
+      read_signature(fd);
       $fclose(fd);
 
       // Writing MLDSA_MSG register
@@ -182,7 +232,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       end
 
       // Writing the SIGNATURE into the MLDSA_SIGNATURE register array
-      for (int i = 0; i < reg_model.MLDSA_SIGNATURE.m_mem.get_size(); i++) begin
+      for (int i = 0; i < sig_dwords(); i++) begin
         reg_model.MLDSA_SIGNATURE.m_mem.write(status, i, SIG[i], UVM_FRONTDOOR, reg_model.default_map, this);
         if (status != UVM_IS_OK) begin
             `uvm_error("REG_WRITE", $sformatf("Failed to write MLDSA_SIGNATURE[%0d]", i));
@@ -195,7 +245,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
 
 
 
-      data = 'h0000_0003; // verify singature
+      data = 'h0000_0003 | ps_ctrl; // verify singature
       reg_model.MLDSA_CTRL.write(status, data, UVM_FRONTDOOR, reg_model.default_map, this);
       if (status != UVM_IS_OK) begin
         `uvm_error("REG_WRITE", $sformatf("Failed to write MLDSA_CTRL"));
@@ -223,8 +273,11 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
         end
       end
 
-      // Validate the explicit hardware verification result
-      check_verify_pass(1);
+      // Validate the explicit hardware verification result against c~,
+      // zero extended to the 16 dword MLDSA_VERIFY_RES
+      exp_vres = new[16];
+      foreach (exp_vres[j]) exp_vres[j] = (j < ctilde_dwords) ? SIG[j] : 32'h0;
+      check_verify_pass_ref(1, exp_vres);
 
       data = 'h0000_0008; // Perform zeorization operation
       reg_model.MLDSA_CTRL.write(status, data, UVM_FRONTDOOR, reg_model.default_map, this);
@@ -278,7 +331,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
         end
       end
 
-      data = 'h0000_0001; // generate keys
+      data = 'h0000_0001 | ps_ctrl; // generate keys
       reg_model.MLDSA_CTRL.write(status, data, UVM_FRONTDOOR, reg_model.default_map, this);
       if (status != UVM_IS_OK) begin
         `uvm_error("REG_WRITE", $sformatf("Failed to write MLDSA_CTRL"));
@@ -347,7 +400,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       // Open the file for writing
       fd = $fopen(output_file, "w");
       if (fd == 0) begin
-          $display("ERROR: Failed to open file: %s", output_file);
+          `uvm_error("FILE_OPEN", $sformatf("Failed to open file: %s", output_file))
           return;
       end
       // Generate a random SEED array
@@ -363,7 +416,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       $fclose(fd);
       // Execute the key generation process
       // $system("pwd");
-      $system("./test_dilithium5 keygen_input_for_test.hex keygen_output_for_test.hex");
+      run_ref("keygen_input_for_test.hex keygen_output_for_test.hex", input_file);
 
       // Open the generated file for reading
       fd = $fopen(input_file, "r");
@@ -374,9 +427,9 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
       // Skip the two lines (KeyGen command and PK in output)
       void'($fgets(line, fd));
       void'($sscanf(line, "%02x\n", value));
-      read_line(fd, 648, PK); // Read 2592-byte Public Key to the file
+      read_line(fd, pk_dwords, PK); // Read the Public Key from the file
       // Read the secret key (SK) from the file into the SK array
-      read_line(fd, 1224, SK);
+      read_line(fd, sk_dwords, SK);
       $fclose(fd);
 
       // ---------------------------------------------------------
@@ -428,7 +481,7 @@ class ML_DSA_randomized_all_sequence extends mldsa_bench_sequence_base;
         end
       end
 
-      data = 'h0000_0004; // Perform signing operation
+      data = 'h0000_0004 | ps_ctrl; // Perform signing operation
       reg_model.MLDSA_CTRL.write(status, data, UVM_FRONTDOOR, reg_model.default_map, this);
       if (status != UVM_IS_OK) begin
         `uvm_error("REG_WRITE", $sformatf("Failed to write MLDSA_CTRL"));

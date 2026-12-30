@@ -490,7 +490,7 @@ void poly_uniform_gamma1(poly *a,
 //===============================================================
 // ********************** FIPS Update ***************************
 // void poly_challenge(poly *c, const uint8_t seed[SEEDBYTES]) {
-void poly_challenge(poly *c, const uint8_t seed[SEEDBYTES*2]) {
+void poly_challenge(poly *c, const uint8_t seed[CTILDEBYTES]) {
 //===============================================================
   unsigned int i, b, pos;
   uint64_t signs;
@@ -501,7 +501,7 @@ void poly_challenge(poly *c, const uint8_t seed[SEEDBYTES*2]) {
 //===============================================================
 // ********************** FIPS Update ***************************
   // shake256_absorb(&state, seed, SEEDBYTES);
-  shake256_absorb(&state, seed, SEEDBYTES*2);
+  shake256_absorb(&state, seed, CTILDEBYTES);
 //===============================================================
   shake256_finalize(&state);
   shake256_squeezeblocks(buf, 1, &state);

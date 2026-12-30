@@ -202,6 +202,8 @@ The UVM Framework generation tool was used to create the baseline UVM testbench 
 1. Copy the test generator scripts to the run output directory:
     - [src/abr_top/uvmf/Dilithium_ref/dilithium/ref/test](src/abr_top/uvmf/Dilithium_ref/dilithium/ref/test): `test_dilithium5`, `test_dilithium5_strm_msg` and `test_dilithium5_strm_msg_debug`
         * Necessary for MLDSA87 unittest
+    - [src/abr_top/uvmf/Dilithium_ref/dilithium/ref/test](src/abr_top/uvmf/Dilithium_ref/dilithium/ref/test): `test_dilithium2` and `test_dilithium3`
+        * Necessary for the MLDSA44 and MLDSA65 predictor-checked tests; built from `test/test_dilithium.c` with `-DDILITHIUM_MODE=2` or `3` and `-DVARYING_MSG=0` (the fixed M' input the predictor sends)
     - [src/abr_top/uvmf/ML_KEM_ref/ml-kem](src/abr_top/uvmf/ML_KEM_ref/ml-kem) Python reference model (copied to `ml-kem/` in the run directory)
         * Necessary for MLKEM1024 unittest
     - `src/abr_top/uvmf/config/compile.yml` lists the exact files copied for each configuration

@@ -87,6 +87,20 @@ class mldsa_predictor #(
   bit [31:0] data;
   uvm_status_e status;
 
+  // MLDSA_CTRL.PARAM_SET, tracked like the abr_ctrl latch: any write while the
+  // core is idle selects a defined set, the reserved encoding is never latched,
+  // and zeroize or reset returns to ML-DSA-87.
+  localparam bit [1:0] MLDSA_PS_87       = 2'b00;
+  localparam bit [1:0] MLDSA_PS_44       = 2'b01;
+  localparam bit [1:0] MLDSA_PS_65       = 2'b10;
+  localparam bit [1:0] MLDSA_PS_RESERVED = 2'b11;
+  bit [1:0] mldsa_param_set;
+  // FIPS 204 Table 2 sizes of the selected set
+  int pk_dwords;
+  int sk_dwords;
+  int sig_bytes;
+  int ctilde_dwords;
+
   // FUNCTION: new
   function new(string name, uvm_component parent);
     super.new(name,parent);
@@ -97,6 +111,7 @@ class mldsa_predictor #(
     VERIF = new[16];
     lock_IP = 0;
     data = '0;
+    select_param_set(MLDSA_PS_87);
     //`uvm_warning("PREDICTOR_REVIEW", "This predictor has been created either through generation or re-generation with merging.  Remove this warning after the predictor has been reviewed.")
   
      // pragma uvmf custom new begin
@@ -286,7 +301,9 @@ class mldsa_predictor #(
         // Accessing data in MLDSA_PUBKEY
         else if (reg_addr >= pubkey_base_addr && reg_addr < pubkey_base_addr + pubkey_size * 4) begin
           idx = (reg_addr - pubkey_base_addr) / 4;
-          PK[idx] = t.data[0][31:0];
+          // The hardware decodes only the selected set's pk_dwords; a write
+          // beyond them is dropped and the stored key word is kept.
+          if (idx < pk_dwords) PK[idx] = t.data[0][31:0];
           //`uvm_info("PRED_AHB", $sformatf("Writing to MLDSA_PUBKEY: Addr = 0x%0h, Data = 0x%0h", reg_addr, t.data[0][31:0]), UVM_LOW)
         end
         // Accessing data in MLDSA_SIGNATURE
@@ -296,7 +313,18 @@ class mldsa_predictor #(
           //`uvm_info("PRED_AHB", $sformatf("Writing to MLDSA_SIGNATURE: Addr = 0x%0h, Data = 0x%0h", reg_addr, t.data[0][31:0]), UVM_LOW)
         end
         else if (reg_addr == p_mldsa_rm.MLDSA_CTRL.get_address(p_mldsa_map)) begin
-          run_executable(t.data[0][2:0]);
+          if (!lock_IP && t.data[0][8:7] != MLDSA_PS_RESERVED) begin
+            select_param_set(t.data[0][8:7]);
+          end
+          if (!lock_IP && t.data[0][8:7] == MLDSA_PS_RESERVED && t.data[0][2:0] != 3'b000) begin
+            // The hardware rejects the command with MLDSA_STATUS.ERROR and
+            // ignores every CTRL write until a zeroize, which releases the lock.
+            `uvm_info("PRED", "MLDSA command with the reserved PARAM_SET, no operation predicted", UVM_MEDIUM)
+            lock_IP = 1;
+          end
+          else begin
+            run_executable(t.data[0][2:0]);
+          end
           zeroize_registers(t.data[0][3]);
         end
         else if (reg_addr >= p_mldsa_rm.MLDSA_SIGN_RND[0].get_address(p_mldsa_map) &&
@@ -342,9 +370,13 @@ class mldsa_predictor #(
         // Accessing data in MLDSA_PUBKEY
         else if (reg_addr >= pubkey_base_addr && reg_addr < pubkey_base_addr + pubkey_size * 4) begin
             idx = (reg_addr - pubkey_base_addr) / 4;
-            if (idx < pubkey_size) begin
+            if (idx < pk_dwords) begin
                 t.data[0][31:0] = PK[idx]; // Example read from SIG
                 //`uvm_info("PRED_AHB", $sformatf("Reading from MLDSA_PUBKEY: Addr = 0x%0h, Data = 0x%0h", reg_addr, t.data[0][31:0]), UVM_LOW)
+            end
+            else if (idx < pubkey_size) begin
+                // Beyond the selected set's public key the hardware returns zero.
+                t.data[0][31:0] = '0;
             end
             else begin
                 `uvm_error("PRED_AHB", "Pubkey read out of bounds")
@@ -447,210 +479,211 @@ class mldsa_predictor #(
     // pragma uvmf custom ahb_slave_0_ae_predictor end
   endfunction
 
-  function void run_executable(bit [2:0] op_code);
-    string input_file;
-    string output_file;
+  // Sets the operand sizes for an ML-DSA parameter set (FIPS 204 Table 2).
+  // MLDSA_VERIFY_RES holds c~ zero extended to 16 dwords.
+  function void select_param_set(bit [1:0] ps);
+    mldsa_param_set = ps;
+    case (ps)
+      MLDSA_PS_44: begin
+        pk_dwords = 328;  sk_dwords = 640;  sig_bytes = 2420; ctilde_dwords = 8;
+      end
+      MLDSA_PS_65: begin
+        pk_dwords = 488;  sk_dwords = 1008; sig_bytes = 3309; ctilde_dwords = 12;
+      end
+      default: begin
+        pk_dwords = 648;  sk_dwords = 1224; sig_bytes = 4627; ctilde_dwords = 16;
+      end
+    endcase
+  endfunction
+
+  // Reference model for the selected set. test_dilithium2/3 are the
+  // DILITHIUM_MODE 2/3 builds of the same reference as test_dilithium5. Other
+  // reference variants (for example streaming) exist at ML-DSA-87 only, so a
+  // non-default command at ML-DSA-44/65 is an error rather than a silent
+  // category-5 prediction.
+  function string ref_command();
+    if (mldsa_param_set == MLDSA_PS_87) return dilithium_command;
+    if (expect_predictor_verif_failure) begin
+      `uvm_error("PRED", "The verification failure vector is an ML-DSA-87 input")
+      return "";
+    end
+    if (dilithium_command != "test_dilithium5") begin
+      `uvm_error("PRED", $sformatf("No %s reference model for ML-DSA-%0s",
+                 dilithium_command, (mldsa_param_set == MLDSA_PS_44) ? "44" : "65"))
+      return "";
+    end
+    return (mldsa_param_set == MLDSA_PS_44) ? "test_dilithium2" : "test_dilithium3";
+  endfunction
+
+  function int sig_dwords();
+    return (sig_bytes + 3) / 4;
+  endfunction
+
+  // Reads the signature line of a signing output; the last dword is partial
+  // when the signature length is not a multiple of four bytes.
+  function void read_signature(int fd);
+    int rem_bytes = sig_bytes % 4;
+    foreach (SIG[i]) SIG[i] = '0;
+    read_line(fd, sig_dwords(), SIG);
+    if (rem_bytes != 0) SIG[sig_dwords()-1] = SIG[sig_dwords()-1] >> (8 * (4 - rem_bytes));
+  endfunction
+
+  // Writes exactly sig_bytes signature bytes with no trailing newline, so the
+  // message that follows forms the signed message line.
+  function void write_signature(int fd);
+    int full_dwords = sig_bytes / 4;
+    write_file_without_newline(fd, full_dwords + 1, SIG);
+    for (int b = 0; b < sig_bytes % 4; b++) begin
+      $fwrite(fd, "%02X", SIG[full_dwords][8*b +: 8]);
+    end
+  endfunction
+
+  // Runs one reference command. Its output file is deleted first, so a launch
+  // that fails cannot leave the result of an earlier operation to be read
+  // back as this one's.
+  function void run_ref_model(string cmd_line, string out_file);
+    int rc;
+    void'($system({"rm -f ", out_file}));
+    rc = $system(cmd_line);
+    if (rc != 0) begin
+      `uvm_error("PRED", $sformatf("'%s' exited with status %0d", cmd_line, rc))
+    end
+  endfunction
+
+  function void run_keygen(string cmd);
+    string output_file = "./keygen_input.hex";
+    string input_file  = "./keygen_output.hex";
     string line;
-    int words_read;
     bit [31:0] value;
     int fd;
+    // Open the file for writing
+    fd = $fopen(output_file, "w");
+    if (fd == 0) begin
+      `uvm_error("PRED", $sformatf("Failed to open file: %s", output_file))
+      return;
+    end
+    $fwrite(fd, "%02X\n", 0); // KeyGen cmd
+    write_file(fd, 32/4, SEED); // Write 32-byte SEED to the file
+    $fclose(fd);
+    run_ref_model($sformatf("./%s keygen_input.hex keygen_output.hex >> keygen.log", cmd), input_file);
+    `uvm_info("PRED", $sformatf("%s is being executed", cmd), UVM_MEDIUM)
+    `uvm_info("PRED", "CTRL Reg is configured to perform KeyGen", UVM_MEDIUM)
+    // Open the file for reading
+    fd = $fopen(input_file, "r");
+    if (fd == 0) begin
+      `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
+      return;
+    end
+    else begin
+      // Skip the first line
+      void'($fgets(line, fd)); // Read a line from the file
+      void'($sscanf(line, "%02x\n", value));
+    end
+    // The public and private key apertures read zero past the selected set's key length
+    foreach (PK[i]) PK[i] = '0;
+    foreach (SK[i]) SK[i] = '0;
+    read_line(fd, pk_dwords, PK); // Read the Public Key from the file
+    read_line(fd, sk_dwords, SK); // Read the Secret Key from the file
+    $fclose(fd);
+  endfunction
+
+  function void run_signing(string cmd);
+    string output_file = "./signing_input.hex";
+    string input_file  = "./signing_ouput.hex";
+    string line;
+    bit [31:0] value;
+    int fd;
+    // Open the file for writing
+    fd = $fopen(output_file, "w");
+    if (fd == 0) begin
+      `uvm_error("PRED", $sformatf("Failed to open file: %s", output_file))
+      return;
+    end
+    $fwrite(fd, "%02X\n", 1); // Signature generation cmd
+    write_file(fd, 16, MSG); // Write 64-byte Message to the file
+    write_file(fd, sk_dwords, SK); // Write the Secret Key to the file
+    $fclose(fd);
+    run_ref_model($sformatf("./%s signing_input.hex signing_ouput.hex >> signing.log", cmd), input_file);
+    `uvm_info("PRED", "CTRL Reg is configured to perform Signature Generation", UVM_MEDIUM)
+    // Open the file for reading
+    fd = $fopen(input_file, "r");
+    if (fd == 0) begin
+      `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
+      return;
+    end
+    else begin
+      // Skip the first line
+      void'($fgets(line, fd)); // Read a line from the file
+      void'($sscanf(line, "%02x\n", value));
+    end
+    // Skip the second line
+    void'($fgets(line, fd)); // Read a line from the file
+    void'($sscanf(line, "%08x\n", value));
+    read_signature(fd);
+    $fclose(fd);
+  endfunction
+
+  function void run_verification(string cmd);
+    string output_file = "./verif_input.hex";
+    string input_file  = "./verif_ouput.hex";
+    string line;
+    bit [31:0] value;
+    int fd;
+    if ( ! expect_predictor_verif_failure) begin
+      // Open the file for writing
+      fd = $fopen(output_file, "w");
+      if (fd == 0) begin
+        `uvm_error("PRED", $sformatf("Failed to open file: %s", output_file))
+        return;
+      end
+      $fwrite(fd, "%02X\n", 2); // Verification cmd
+      write_signature(fd);
+      write_file(fd, 16, MSG); // Write 64-byte message to the file
+      write_file(fd, pk_dwords, PK); // Write the Public Key to the file
+      $fclose(fd);
+      run_ref_model($sformatf("./%s verif_input.hex verif_ouput.hex >> verif.log", cmd), input_file);
+    end
+    else begin
+      run_ref_model($sformatf("./%s verif_failure_input_test.hex verif_ouput.hex >> verif.log", cmd), input_file);
+    end
+    `uvm_info("PRED", "CTRL Reg is configured to perform Verification", UVM_MEDIUM)
+    // Open the file for reading
+    fd = $fopen(input_file, "r");
+    if (fd == 0) begin
+      `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
+      return;
+    end
+    else begin
+      // Skip the first line
+      void'($fgets(line, fd)); // Read a line from the file
+      void'($sscanf(line, "%02x\n", value));
+    end
+    // Skip the second line
+    void'($fgets(line, fd)); // Read a line from the file
+    void'($sscanf(line, "%02x\n", value));
+    foreach (VERIF[i]) VERIF[i] = '0;
+    read_line(fd, ctilde_dwords, VERIF);// Read c~ from the file
+    $fclose(fd);
+  endfunction
+
+  function void run_executable(bit [2:0] op_code);
+    string cmd;
     if (!lock_IP) begin
+      if (op_code inside {3'b001, 3'b010, 3'b011, 3'b100}) begin
+        cmd = ref_command();
+        if (cmd == "") return;
+        lock_IP = 1;
+      end
       case (op_code)
         3'b000: begin
           `uvm_info("PRED", "CTRL Reg is written 3'b00 (No operation)...", UVM_MEDIUM)
         end
-        3'b001: begin
-          lock_IP = 1;
-          output_file = "./keygen_input.hex";
-          input_file = "./keygen_output.hex";
-          // Open the file for writing
-          fd = $fopen(output_file, "w");
-          if (fd == 0) begin
-            $display("ERROR: Failed to open file: %s", output_file);
-            return;
-          end
-          $fwrite(fd, "%02X\n", op_code-1); // KeyGen cmd
-          write_file(fd, 32/4, SEED); // Write 32-byte SEED to the file
-          $fclose(fd);
-          // $system("test_dilithium5 keygen_input.hex keygen_output.hex");
-          $system($sformatf("./%s keygen_input.hex keygen_output.hex >> keygen.log", dilithium_command));
-          `uvm_info("PRED", $sformatf("%s is being executed", dilithium_command), UVM_MEDIUM)
-          `uvm_info("PRED", "CTRL Reg is configured to perform KeyGen", UVM_MEDIUM)
-          // Open the file for reading
-          fd = $fopen(input_file, "r");
-          if (fd == 0) begin
-            `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
-            return;
-          end
-          else begin
-            // Skip the first line
-            void'($fgets(line, fd)); // Read a line from the file
-            void'($sscanf(line, "%02x\n", value));
-          end
-          read_line(fd, 648, PK); // Read 2592-byte Public Key to the file
-          read_line(fd, 1224, SK); // Read 4864-byte Secret Key to the file
-          $fclose(fd);
-        end
-        3'b010: begin
-          lock_IP = 1;
-          output_file = "./signing_input.hex";
-          input_file  = "./signing_ouput.hex";
-          // Open the file for writing
-          fd = $fopen(output_file, "w");
-          if (fd == 0) begin
-            $display("ERROR: Failed to open file: %s", output_file);
-            return;
-          end
-          $fwrite(fd, "%02X\n", op_code-1); // Signature generation cmd
-          write_file(fd, 16, MSG); // Write 64-byte Message to the file
-          write_file(fd, 1224, SK); // Write 4864-byte Secret Key to the file
-          $fclose(fd);
-          //$system("test_dilithium5 signing_input.hex signing_ouput.hex");
-          $system($sformatf("./%s signing_input.hex signing_ouput.hex >> signing.log", dilithium_command));
-          `uvm_info("PRED", "CTRL Reg is configured to perform Signature Generation", UVM_MEDIUM)
-          // Open the file for reading
-          fd = $fopen(input_file, "r");
-          if (fd == 0) begin
-            `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
-            return;
-          end
-          else begin
-            // Skip the first line
-            void'($fgets(line, fd)); // Read a line from the file
-            void'($sscanf(line, "%02x\n", value));
-          end
-          // Skip the second line
-          void'($fgets(line, fd)); // Read a line from the file
-          void'($sscanf(line, "%08x\n", value));
-          read_line(fd, 1157, SIG);// Read 4864-byte Signature to the file
-          SIG[1156] = SIG[1156] >> 8;
-          $fclose(fd);
-        end
-        3'b011: begin
-          lock_IP = 1;
-          if ( ! expect_predictor_verif_failure) begin
-            output_file = "./verif_input.hex";
-            input_file  = "./verif_ouput.hex";
-            // Open the file for writing
-            fd = $fopen(output_file, "w");
-            if (fd == 0) begin
-              $display("ERROR: Failed to open file: %s", output_file);
-              return;
-            end
-            $fwrite(fd, "%02X\n", op_code-1); // Verification cmd
-            //$fwrite(fd, "00001253\n"); // Signature lenght
-            // write_file(fd, 1157, SIG); // Write 4864-byte Signature to the file
-            write_file_without_newline(fd, 1157, SIG);
-            $fwrite(fd, "%02X%02X%02X", SIG[1156][7:0],SIG[1156][15:8],SIG[1156][23:16]);
-            write_file(fd, 16, MSG); // Write 64-byte message to the file
-            write_file(fd, 648, PK); // Write 2592-byte Public Key to the file
-            $fclose(fd);
-            $system($sformatf("./%s verif_input.hex verif_ouput.hex >> verif.log", dilithium_command));
-            `uvm_info("PRED", "CTRL Reg is configured to perform Verification", UVM_MEDIUM)
-            // Open the file for reading
-            fd = $fopen(input_file, "r");
-            if (fd == 0) begin
-              `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
-              return;
-            end
-            else begin
-              // Skip the first line
-              void'($fgets(line, fd)); // Read a line from the file
-              void'($sscanf(line, "%02x\n", value));
-            end
-            // Skip the second line
-            void'($fgets(line, fd)); // Read a line from the file
-            void'($sscanf(line, "%02x\n", value));
-            read_line(fd, 16, VERIF);// Read 16 dword verify result from the file
-            $fclose(fd);
-          end
-          else begin
-            input_file  = "./verif_ouput.hex";
-            $system($sformatf("./%s verif_failure_input_test.hex verif_ouput.hex >> verif.log", dilithium_command));
-            `uvm_info("PRED", "CTRL Reg is configured to perform Verification", UVM_MEDIUM)
-            // Open the file for reading
-            fd = $fopen(input_file, "r");
-            if (fd == 0) begin
-              `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
-              return;
-            end
-            else begin
-              // Skip the first line
-              void'($fgets(line, fd)); // Read a line from the file
-              void'($sscanf(line, "%02x\n", value));
-            end
-            // Skip the second line
-            void'($fgets(line, fd)); // Read a line from the file
-            void'($sscanf(line, "%02x\n", value));
-            read_line(fd, 16, VERIF);// Read 16 dword verify result from the file
-            $fclose(fd);
-          end
-        end
+        3'b001: run_keygen(cmd);
+        3'b010: run_signing(cmd);
+        3'b011: run_verification(cmd);
         3'b100: begin
-          lock_IP = 1;
-          output_file = "./keygen_input.hex";
-          input_file = "./keygen_output.hex";
-          // Open the file for writing
-          fd = $fopen(output_file, "w");
-          if (fd == 0) begin
-            $display("ERROR: Failed to open file: %s", output_file);
-            return;
-          end
-          $fwrite(fd, "%02X\n", 0); // KeyGen cmd
-          write_file(fd, 32/4, SEED); // Write 32-byte SEED to the file
-          $fclose(fd);
-          // $system("test_dilithium5 keygen_input.hex keygen_output.hex");
-          $system($sformatf("./%s keygen_input.hex keygen_output.hex >> keygen.log", dilithium_command));
-          `uvm_info("PRED", $sformatf("%s is being executed", dilithium_command), UVM_MEDIUM)
-          `uvm_info("PRED", "CTRL Reg is configured to perform KeyGen", UVM_MEDIUM)
-          // Open the file for reading
-          fd = $fopen(input_file, "r");
-          if (fd == 0) begin
-            `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
-            return;
-          end
-          else begin
-            // Skip the first line
-            void'($fgets(line, fd)); // Read a line from the file
-            void'($sscanf(line, "%02x\n", value));
-          end
-          read_line(fd, 648, PK); // Read 2592-byte Public Key to the file
-          read_line(fd, 1224, SK); // Read 4864-byte Secret Key to the file
-          $fclose(fd);
-          //Perform Signing
-          output_file = "./signing_input.hex";
-          input_file  = "./signing_ouput.hex";
-          // Open the file for writing
-          fd = $fopen(output_file, "w");
-          if (fd == 0) begin
-            $display("ERROR: Failed to open file: %s", output_file);
-            return;
-          end
-          $fwrite(fd, "%02X\n", 1); // Signature generation cmd
-          write_file(fd, 16, MSG); // Write 64-byte Message to the file
-          write_file(fd, 1224, SK); // Write 4864-byte Secret Key to the file
-          $fclose(fd);
-          //$system("test_dilithium5 signing_input.hex signing_ouput.hex");
-          $system($sformatf("./%s signing_input.hex signing_ouput.hex >> signing.log", dilithium_command));
-          `uvm_info("PRED", "CTRL Reg is configured to perform Signature Generation", UVM_MEDIUM)
-          // Open the file for reading
-          fd = $fopen(input_file, "r");
-          if (fd == 0) begin
-            `uvm_error("PRED", $sformatf("Failed to open input_file: %s", input_file));
-            return;
-          end
-          else begin
-            // Skip the first line
-            void'($fgets(line, fd)); // Read a line from the file
-            void'($sscanf(line, "%02x\n", value));
-          end
-          // Skip the second line
-          void'($fgets(line, fd)); // Read a line from the file
-          void'($sscanf(line, "%08x\n", value));
-          read_line(fd, 1157, SIG);// Read 4864-byte Signature to the file
-          SIG[1156] = SIG[1156] >> 8;
-          $fclose(fd);
-
+          run_keygen(cmd);
+          run_signing(cmd);
         end
       endcase
     end
@@ -666,6 +699,7 @@ class mldsa_predictor #(
 
     if (zeroize) begin
       lock_IP = 0;
+      select_param_set(MLDSA_PS_87);
   
       // Zeroize local variables
       foreach (SEED[i]) begin

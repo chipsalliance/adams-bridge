@@ -9,8 +9,14 @@
 
 // #define MLEN 64
 #define MLEN 65536
+// Both can be overridden from the command line, e.g. -DVARYING_MSG=0 selects
+// the fixed 512-bit M' input that the UVM predictor uses.
+#ifndef M_PRIME
 #define M_PRIME 1
+#endif
+#ifndef VARYING_MSG
 #define VARYING_MSG 1
+#endif
 // #define RND_SIGN 1
 
 #ifndef PREHASH
@@ -169,7 +175,7 @@ int main(int argc, char *argv[]) {
     uint8_t external_seed[SEEDBYTES];
     uint8_t m[MLEN + CRYPTO_BYTES] = {0};
     uint8_t m2[MLEN + CRYPTO_BYTES];
-    uint8_t sm[MLEN + CRYPTO_BYTES+SEEDBYTES];
+    uint8_t sm[MLEN + CRYPTO_BYTES];
     size_t mlen;
     size_t smlen;
     int ret;
@@ -238,6 +244,7 @@ int main(int argc, char *argv[]) {
                 create_message_prime(PHM, m);
                 mlen = M_SIZE;
                 printf("message lenght is %04X\n", (unsigned int)mlen);
+                char m_hex[2 * M_SIZE + 1];
 #else
                 uint8_t mlen_array[4];
                 readFile(input_file, mlen_array, 4);
@@ -266,16 +273,16 @@ int main(int argc, char *argv[]) {
                 fprintf(output_file, "%08X\n", (unsigned int)(smlen-mlen));
                 writeFile(output_file, sm, (smlen-mlen));
                 fprintf(output_file, "%08X\n", (unsigned int)(mlen-2));
-                writeFile(output_file, sm+(CRYPTO_BYTES+SEEDBYTES)+2, mlen-2);
+                writeFile(output_file, sm+CRYPTO_BYTES+2, mlen-2);
 
                 char command_hex[2+1];
                 byteToHexString(cmd, command_hex);
                 printf("comand is %s\n", command_hex);
                 printf("signature lenght is %X\n", (unsigned int)(smlen-mlen));
-                char sm_hex[2*(CRYPTO_BYTES+SEEDBYTES)];
+                char sm_hex[2*CRYPTO_BYTES+1];
                 byteArrayToHexString(sm, (smlen-mlen), sm_hex);
                 printf("signature is %s\n", sm_hex);
-                byteArrayToHexString(sm+(CRYPTO_BYTES+SEEDBYTES)+2, (mlen-2), m_hex);
+                byteArrayToHexString(sm+CRYPTO_BYTES+2, (mlen-2), m_hex);
                 printf("message is %s\n", m_hex);
             }
             break;
@@ -298,31 +305,31 @@ int main(int argc, char *argv[]) {
                 m[1] = 0x0;
                 mlen = mlen +2;
                 smlen = smlen + mlen;
-                memcpy(sm+(CRYPTO_BYTES+SEEDBYTES), m, mlen);
+                memcpy(sm+CRYPTO_BYTES, m, mlen);
                 
                 readFile(input_file, pk, CRYPTO_PUBLICKEYBYTES);
 
                 char m_hex[2*(65536)];
-                char sm_hex[2*(CRYPTO_BYTES+SEEDBYTES)];
+                char sm_hex[2*CRYPTO_BYTES+1];
                 char pk_hex[2 * CRYPTO_PUBLICKEYBYTES + 1];
                 byteArrayToHexString(sm, (smlen-mlen), sm_hex);
                 printf("signature is %s\n", sm_hex);
-                byteArrayToHexString(sm+(CRYPTO_BYTES+SEEDBYTES)+2, (mlen-2), m_hex);
+                byteArrayToHexString(sm+CRYPTO_BYTES+2, (mlen-2), m_hex);
                 printf("message is %s\n", m_hex);
                 byteArrayToHexString(pk, CRYPTO_PUBLICKEYBYTES, pk_hex);
                 printf("public key is %s\n", pk_hex);
 
 #elif M_PRIME == 1
-                smlen = SEEDBYTES + CRYPTO_BYTES + M_SIZE;
+                smlen = CRYPTO_BYTES + M_SIZE;
                 printf("signature lenght is %04X\n", (unsigned int)smlen);
 
                 
-                readFile(input_file, sm, SEEDBYTES +CRYPTO_BYTES+PHM_SIZE);
+                readFile(input_file, sm, CRYPTO_BYTES+PHM_SIZE);
                 readFile(input_file, pk, CRYPTO_PUBLICKEYBYTES);
 
                 uint8_t PHM[PHM_SIZE]; // This should contain the SHA-512 hash of the message
-                memcpy(PHM, sm + SEEDBYTES +CRYPTO_BYTES, PHM_SIZE);
-                create_message_prime(PHM, sm + SEEDBYTES +CRYPTO_BYTES);
+                memcpy(PHM, sm + CRYPTO_BYTES, PHM_SIZE);
+                create_message_prime(PHM, sm + CRYPTO_BYTES);
                 mlen = M_SIZE;
                 printf("message lenght is %04X\n", (unsigned int)mlen);
 #else
@@ -341,7 +348,7 @@ int main(int argc, char *argv[]) {
                 writeFile(output_file, &cmd, 1);
                 fprintf(output_file, "%d\n", ret);
                 if (!ret)
-                    writeFile(output_file, sm, SEEDBYTES*2);
+                    writeFile(output_file, sm, CTILDEBYTES);
                 else
                     fprintf(output_file, "0\n");
 
