@@ -51,3 +51,4 @@ contents:
         $ADAMSBRIDGE_ROOT/src/abr_top/uvmf/uvmf_template_output/project_benches/mldsa/tb/tests/src/ML_KEM_768_encaps_decaps_KATs_test   : { weight 5 }
         $ADAMSBRIDGE_ROOT/src/abr_top/uvmf/uvmf_template_output/project_benches/mldsa/tb/tests/src/ML_DSA_MLKEM_param_set_mix_test   : { weight 5 }
         $ADAMSBRIDGE_ROOT/src/abr_top/uvmf/uvmf_template_output/project_benches/mldsa/tb/tests/src/ML_DSA_MLKEM_param_set_reselect_test   : { weight 5 }
+        $ADAMSBRIDGE_ROOT/src/abr_top/uvmf/uvmf_template_output/project_benches/mldsa/tb/tests/src/ML_DSA_MLKEM_param_set_error_test   : { weight 5 }

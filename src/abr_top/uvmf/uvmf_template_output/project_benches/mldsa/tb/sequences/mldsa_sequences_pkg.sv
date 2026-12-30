@@ -70,6 +70,7 @@ package mldsa_sequences_pkg;
   `include "src/ML_DSA_44_sig_zeroize_sequence.svh"
   `include "src/ML_DSA_MLKEM_param_set_mix_sequence.svh"
   `include "src/ML_DSA_MLKEM_param_set_reselect_sequence.svh"
+  `include "src/ML_DSA_MLKEM_param_set_error_sequence.svh"
   `include "src/ML_KEM_keygen_KATs_sequence.svh"
   `include "src/ML_KEM_512_keygen_KATs_sequence.svh"
   `include "src/ML_KEM_512_kg_encaps_decaps_sequence.svh"
