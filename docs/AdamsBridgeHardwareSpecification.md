@@ -38,11 +38,10 @@ The project contains comprehensive documentation of all submodules for ML-DSA an
 
 # Parameter set selection
 
-The control register carries a two-bit parameter set field per algorithm,
-defined for every NIST parameter set: ML-DSA-44, -65 and -87 (FIPS 204
-Table 1) and ML-KEM-512, -768 and -1024 (FIPS 203 Table 2). This revision
-implements every ML-KEM set and ML-DSA-87; an ML-DSA command issued with
-encoding `01` or `10` sets `MLDSA_STATUS.ERROR` and does not run.
+The core implements every NIST parameter set of both algorithms: ML-DSA-44, -65
+and -87 (FIPS 204 Table 1) and ML-KEM-512, -768 and -1024 (FIPS 203 Table 2).
+The set is selected at run time, per algorithm, through a two-bit field in the
+control register.
 
 | field | 00 | 01 | 10 | 11 |
 |---|---|---|---|---|
@@ -58,10 +57,9 @@ category 5 was given encoding `2'b00` rather than a more natural ordering such
 as `44 = 00`.
 
 Hardware latches `PARAM_SET` when a command starts and holds it for the whole
-operation, so it cannot be changed mid-operation. A command issued with the
-reserved encoding, or with an encoding this revision does not implement, sets
-`<ALG>_STATUS.ERROR` and does not run; a write of such an encoding without a
-command is ignored. There is no
+operation, so it cannot be changed mid-operation. Issuing a command with the
+reserved encoding sets `<ALG>_STATUS.ERROR` and the command does not run; a
+write of the reserved encoding with no command is ignored. There is no
 build-time configuration: `PARAM_SET` is the only selector, and the logic for
 every implemented set is always elaborated.
 
@@ -85,13 +83,15 @@ apertures, software selects the set it is about to run. Zeroize and reset
 return the selection to category 5, so a driver that only uses category 5 needs
 no extra write.
 
-**Key vault paths.** When Adams Bridge is built with `CALIPTRA`, the ML-KEM
-key vault seed and shared key paths are supported only at ML-KEM-1024. An
-ML-KEM-512 or ML-KEM-768 command sets `MLKEM_STATUS.ERROR` and does not run if
-a key vault seed was read through `kv_mlkem_seed_rd_ctrl`, or if an
-encapsulation or decapsulation routes its shared key to the key vault through
-`kv_mlkem_sharedkey_wr_ctrl`. The shared key is never written to the key vault
-at those sets.
+**Key vault paths.** When Adams Bridge is built with `CALIPTRA`, the key
+vault paths are supported only at ML-DSA-87 and ML-KEM-1024. An ML-DSA-44 or
+ML-DSA-65 command sets `MLDSA_STATUS.ERROR` and does not run if a key vault
+seed was read through `kv_mldsa_seed_rd_ctrl`; PCR_SIGN is likewise limited to
+ML-DSA-87. An ML-KEM-512 or ML-KEM-768 command sets `MLKEM_STATUS.ERROR` and
+does not run if a key vault seed was read through `kv_mlkem_seed_rd_ctrl`, or
+if an encapsulation or decapsulation routes its shared key to the key vault
+through `kv_mlkem_sharedkey_wr_ctrl`. The shared key is never written to the
+key vault at those sets.
 
 ## Constant-time sampling at every parameter set
 

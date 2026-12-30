@@ -273,6 +273,7 @@ module abr_ctrl
   logic kv_mlkem_seed_data_present_set;
   logic pcr_sign_mode;
   logic pcr_sign_input_invalid;
+  logic mldsa_kv_set_invalid;
   logic mlkem_kv_set_invalid;
   logic dest_keyvault;
   logic kv_dest_data_avail;
@@ -1947,10 +1948,14 @@ always_comb begin
                param_set_unsupported;
   `ifdef CALIPTRA
   //extra error condition for caliptra
-  // PCR_SIGN is only valid together with KEYGEN_SIGN over the hardware PCR digest. Any other
-  // command (including none, which would stage the PCR seed), external mu or streamed message is
-  // an error; the error holds the engine until zeroize, which clears the seed.
-  pcr_sign_input_invalid = pcr_sign_mode & ((mldsa_cmd_reg != MLDSA_KEYGEN_SIGN) | external_mu | stream_msg_mode);
+  // PCR_SIGN is only valid together with ML-DSA-87 KEYGEN_SIGN over the hardware PCR digest. Any
+  // other command (including none, which would stage the PCR seed), parameter set, external mu or
+  // streamed message is an error; the error holds the engine until zeroize, which clears the seed.
+  pcr_sign_input_invalid = pcr_sign_mode & ((mldsa_cmd_reg != MLDSA_KEYGEN_SIGN) | external_mu | stream_msg_mode |
+                                            (mldsa_cmd_admit & (mldsa_param_set_req != MLDSA_PARAM_87)));
+  // The key vault seed is only supported at ML-DSA-87. Any other parameter set
+  // with a key vault seed staged is an error.
+  mldsa_kv_set_invalid = mldsa_cmd_admit & (mldsa_param_set_req != MLDSA_PARAM_87) & kv_mldsa_seed_data_present;
   // All-zero KV seed error detection
   mldsa_seed_zero_error = kv_mldsa_seed_data_present & (|mldsa_cmd_reg) & (mldsa_seed_reg == '0);
   mlkem_seed_zero_error = kv_mlkem_seed_data_present & (|mlkem_cmd_reg) & (mlkem_seed_d_reg == '0) & (abr_scratch_reg.mlkem_enc.seed_z == '0);
@@ -1962,10 +1967,12 @@ always_comb begin
   mlkem_kv_set_invalid = mlkem_cmd_admit & (mlkem_param_set_req != MLKEM_PARAM_1024) &
                          (kv_mlkem_seed_data_present |
                           ((mlkem_cmd_reg inside {MLKEM_ENCAPS, MLKEM_DECAPS, MLKEM_KEYGEN_DEC}) & dest_keyvault));
-  error_flag |= pcr_sign_input_invalid | mldsa_seed_zero_error | mlkem_seed_zero_error | mlkem_kv_set_invalid;
-  //A key vault request at an unsupported parameter set is rejected before
-  //dispatch, like a reserved encoding.
-  cmd_set_rejected |= mlkem_kv_set_invalid;
+  error_flag |= pcr_sign_input_invalid | mldsa_kv_set_invalid | mldsa_seed_zero_error |
+                mlkem_seed_zero_error | mlkem_kv_set_invalid;
+  //A key vault or PCR signing request at an unsupported parameter set is
+  //rejected before dispatch, like a reserved encoding.
+  cmd_set_rejected |= mlkem_kv_set_invalid | mldsa_kv_set_invalid |
+                      (pcr_sign_mode & mldsa_cmd_admit & (mldsa_param_set_req != MLDSA_PARAM_87));
   `else
   mldsa_seed_zero_error = '0;
   mlkem_seed_zero_error = '0;

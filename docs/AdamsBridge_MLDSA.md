@@ -22,13 +22,33 @@ The security level of ML-DSA defined by NIST are as follows:
 | :------------- | :------------- |
 | ML-DSA-44      | Level-2        |
 | ML-DSA-65      | Level-3        |
-| **ML-DSA-87**  | **Level-5**    |
+| ML-DSA-87      | Level-5        |
 
-CNSA 2.0 only allows the highest security level (Level-5) for PQC which is ML-DSA-87, and **Adams Bridge only supports ML-DSA-87 parameter set.**
+All three parameter sets are present in hardware unconditionally and are selected at
+runtime through the `PARAM_SET` field; there is no build-time configuration. CNSA 2.0
+only allows the highest security level (Level-5) for PQC, which is ML-DSA-87, and that
+is the reset default of `PARAM_SET` -- so an integrator targeting CNSA 2.0 who never
+writes the field gets ML-DSA-87.
 
 # API
 
-The ML-DSA-87 architecture inputs and outputs are described in the following table.
+The architecture inputs and outputs are described in the following table. The sizes
+shown are the ML-DSA-87 (worst-case) window sizes; the register windows stay
+ML-DSA-87-sized at every parameter set, and a shorter parameter set uses a prefix of
+each window. The per-set key and signature lengths are those of FIPS 204 Table 2,
+derived in hardware from `mldsa_k_of` / `mldsa_l_of` / `mldsa_lambda_of` in
+`abr_params_pkg.sv`.
+
+Two properties hold for the unused tail of a window at the shorter parameter sets:
+the API write decode and the sampler read bounds are both derived from the active
+parameter set, so a shorter operation ignores the tail rather than consuming it; and
+`zeroize` clears the full ML-DSA-87-sized backing store rather than only the active
+prefix. The tail also reads as zero: an API read above `mldsa_sk_dwords` fails the
+`api_keymem_rd_dec` bound, so no RAM read enable is raised, and `privkey_out_rdata` is
+a zero-defaulting AND-OR mux gated by those enables. In addition, the c~ dwords above
+the active lambda/4 bytes are held at zero, so neither the verify compare nor the
+`VERIFY_RES` readback can observe a challenge hash left in the tail by a previous
+operation.
 
 
 | Name                        | Input/Output    | Operation       | Size (Byte)   |
@@ -108,7 +128,7 @@ Clears all internal data-path registers holding secret-derived values. See the [
 
 Run PCR Signing flow: Run MLDSA KeyGen+Signing flow to sign PCRs.
 
-PCR_SIGN must be written in the same register write as CTRL = KEYGEN+SIGN, with EXTERNAL_MU and STREAM_MSG cleared. The hardware loads the PCR signing seed and the PCR digest, so the signature always covers the hardware PCR digest. Any other combination, including PCR_SIGN with no command, sets the ERROR status bit; the core then accepts no further command until it is zeroized, which clears the loaded seed.
+PCR_SIGN must be written in the same register write as CTRL = KEYGEN+SIGN and PARAM_SET = 00 (ML-DSA-87), with EXTERNAL_MU and STREAM_MSG cleared. The hardware loads the PCR signing seed and the PCR digest, so the signature always covers the hardware PCR digest. Any other combination, including PCR_SIGN with no command, sets the ERROR status bit; the core then accepts no further command until it is zeroized, which clears the loaded seed.
 
 ### EXTERNAL_MU 
 
@@ -130,11 +150,49 @@ MSG_STROBE only needs to be programmed before the stream of full dwords, and bef
 Valid values of MSG_STROBE include 4'b1111, 4'b0111, 4'b0011, 4'b0001, and 4'b0000.
 Note that MSG_STROBE resets to 4'b1111 but is cleared to 4'b0000 by ZEROIZE, so it must always be reprogrammed to 4'b1111 before streaming a message following a zeroize.
 
+#### What is actually absorbed: M' = 0x00 || 0x00 || M
+
+Adams Bridge implements the *pure* (non pre-hashed) variant of FIPS 204
+Algorithms 2 (`ML-DSA.Sign`) and 3 (`ML-DSA.Verify`). Those algorithms do
+not absorb the raw message. They absorb
+
+```
+M' = IntegerToBytes(0, 1) || IntegerToBytes(|ctx|, 1) || ctx || M
+```
+
+where the first byte is the domain separator for the pure variant and the
+second is the context length. With an empty context, which is always the
+case on the `MLDSA_MSG` register path, this reduces to
+
+```
+M' = 0x00 || 0x00 || M
+```
+
+Hardware prepends those two bytes itself, both for the `MLDSA_MSG`
+register path and for the streaming path. **Software must write only `M`**;
+prepending the bytes in software would double them and produce
+signatures that no compliant verifier accepts. In streaming message mode
+the context programmed through the ctx size and ctx registers is used:
+the second byte carries `|ctx|` and the context bytes follow, per the
+same formula.
+
+This is identical at ML-DSA-44, -65 and -87; the parameter set does not
+change `M'`. In the external-mu modes the hardware neither forms `M'` nor
+derives mu; it uses the supplied 64-byte mu unchanged. The caller must
+therefore compute mu = H(tr || M', 64), as in FIPS 204 Algorithms 7 and 8,
+where H is SHAKE256 and tr = H(pk, 64) for the encoded public key (tr is also
+bytes 64-127 of the encoded private key). For pure ML-DSA, form `M'` with the
+formula above using the caller's context, including the domain and
+context-length bytes when the context is empty. For HashML-DSA, use
+`M' = 0x01 || |ctx| || ctx || OID || PH(M)` (FIPS 204 Algorithms 4 and 5).
+A mu computed over `tr || M` without this framing produces signatures that a
+compliant verifier rejects.
+
 ### PARAM_SET
 
 Selects the ML-DSA parameter set (FIPS 204 Table 1): `00` selects ML-DSA-87 (the reset default), `01` ML-DSA-44, `10` ML-DSA-65, and `11` is reserved. A command runs at the PARAM_SET value written in the same register write. A write with CTRL = 0 while the core is ready selects the set for the key and signature registers without starting an operation, so software writes it before loading those registers. Zeroize and reset return the selection to ML-DSA-87. See [Parameter set selection](AdamsBridgeHardwareSpecification.md#parameter-set-selection) for the full policy.
 
-This revision implements ML-DSA-87 only. A command issued with any other encoding sets the ERROR status bit and does not run; a write of such an encoding without a command is ignored.
+A command issued with the reserved encoding sets the ERROR status bit and does not run; a write of the reserved encoding without a command is ignored. PCR_SIGN and the key vault seed are supported at ML-DSA-87 only.
 
 ## status 
 
@@ -167,8 +225,9 @@ After a completed operation, READY remains de-asserted (with VALID asserted) unt
 
 ​Indicates if the process could not complete due to an error.
 For ML-DSA this status bit indicates an error while decoding the secret key.
-It is also set when a command is issued with a PARAM_SET encoding that is reserved or not implemented.
-In Caliptra it could also indicate that pcr signing mode was enabled with a command other than Keygen+Signing, or with EXTERNAL_MU or STREAM_MSG set.
+It is also set when a command is issued with the reserved PARAM_SET encoding.
+In Caliptra it could also indicate that pcr signing mode was enabled with a command other than Keygen+Signing, with a parameter set other than ML-DSA-87, or with EXTERNAL_MU or STREAM_MSG set.
+In Caliptra it is also set when an ML-DSA-44 or ML-DSA-65 command is issued with a key vault seed loaded.
 
 ### VERIFY_PASS
 
@@ -219,10 +278,13 @@ cannot carry the verdict of a previous verify forward.
 ### MLDSA_VERIFY_RES
 
 To mitigate a possible fault attack on the Boolean flag, a 64-byte
-`MLDSA_VERIFY_RES` register is also provided, holding the recomputed c\~. Firmware
-may compare this value against its own copy of the c\~ segment of the signature as
-an independent check on `VERIFY_PASS`. A disagreement between the two indicates a
-fault attack and the signature must be rejected.
+`MLDSA_VERIFY_RES` register is also provided. When verification recomputes c\~,
+the first lambda/4 bytes (32, 48 or 64 bytes at ML-DSA-44, -65 or -87) hold
+that value and the remaining bytes read as zero. Firmware may compare only
+those active bytes against the first lambda/4 bytes of its copy of the encoded
+signature (the c\~ segment) as an independent check on `VERIFY_PASS`. If the
+comparison disagrees with `VERIFY_PASS`, this indicates a fault attack and
+firmware must reject the signature.
 
 ## msg strobe
 
@@ -266,10 +328,13 @@ For Key Vault byte ordering and DWORD reversal details, see the *Key Vault endia
 
 # ​Pseudocode 
 
+In the pseudocode below, `param_set` is the [PARAM_SET](#param_set) encoding (`00` ML-DSA-87, the reset default; `01` ML-DSA-44; `10` ML-DSA-65) and `PARAM_SET(p)` is `p << 7`, its position in the control register. The layout of the key and signature registers depends on the selected set, so software selects it with a control write that starts no operation before it loads any input, and repeats the same value in the command write. Zeroize returns the selection to ML-DSA-87, so this is done for every operation; software that only uses ML-DSA-87 can pass `param_set = 00`. `STATUS_ERROR` is the ERROR bit of the status register: if it is set when a wait ends, the operation did not complete (for example a reserved `param_set` or a malformed input) and no output is valid.
+
 ## ​Keygen 
 
 ```cpp
 Input:
+    param_set
     seed  
     entropy
 
@@ -282,17 +347,23 @@ read_data = 0
 while read_data == 0:
     read_data = read(ADDR_STATUS)
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set))
+
 // Feed the required inputs
 write(ADDR_SEED, seed)
 write(ADDR_ENTROPY, entropy)
 
 // Trigger the core for performing Keygen
-write(ADDR_CTRL, KEYGEN_CMD)  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, KEYGEN_CMD | PARAM_SET(param_set))  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0
 while read_data == 0:
     read_data = read(ADDR_STATUS)
+if read_data & STATUS_ERROR:
+    write(ADDR_CTRL, ZEROIZE_CMD)  // operation failed; no output is valid
+    return error
 
 // Reading the outputs
 sk_out = read(ADDR_SK)
@@ -313,6 +384,7 @@ return sk_out, pk
 
 ```cpp
 ​Input:
+    param_set
     msg            
     sk_in          
     sign_rnd       
@@ -327,6 +399,9 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_MSG, msg);
 write(ADDR_SK_IN, sk_in);
@@ -334,12 +409,16 @@ write(ADDR_SIGN_RND, sign_rnd);
 write(ADDR_ENTROPY, entropy);
 
 // Trigger the core for performing Signing
-write(ADDR_CTRL, SIGN_CMD);  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, SIGN_CMD | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Reading the outputs
@@ -361,6 +440,7 @@ return signature;
 
 ```cpp
 Input:
+    param_set
     msg                    
     pk                    
     signature          
@@ -375,29 +455,40 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_MSG, msg);
 write(ADDR_PK, pk);
 write(ADDR_SIGNATURE, signature);
 
 // Trigger the core for performing Verifying
-write(ADDR_CTRL, VERIFY_CMD);  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, VERIFY_CMD | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
+}
 
 // Reading the outputs
 // VERIFY_PASS is the hardware pass/fail result. It is final by the time VALID is set.
 verify_pass         = read(ADDR_STATUS).VERIFY_PASS;
-verification_result = read(ADDR_VERIFICATION_RESULT);
+verification_result = read(ADDR_VERIFICATION_RESULT);  // 64 bytes
 
 // Optional fault-attack check: confirm hardware agrees with an independent
 // comparison of the recomputed c~ against the c~ segment of the signature.
-if (verify_pass != (verification_result == signature.c)) {
-    // fault detected - reject the signature
+// c~ is the first lambda/4 bytes of the signature: 32 (param_set 01),
+// 48 (10) or 64 (00). The rest of verification_result reads as zero.
+ctilde_len     = (param_set == 0b01) ? 32 : (param_set == 0b10) ? 48 : 64;
+ctilde_matches = (memcmp(verification_result, signature, ctilde_len) == 0);
+if (verify_pass != ctilde_matches) {
+    verify_pass = false;  // fault detected - reject the signature
 }
 
 // Zeroize (mandatory after every completed operation)
@@ -418,6 +509,7 @@ This mode decreases storage costs for the secret key (SK) by recalling keygen an
 
 ```cpp
 Input:
+    param_set
     seed        
     msg
     sign_rnd       
@@ -432,6 +524,9 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_SEED, seed);
 write(ADDR_MSG, msg);
@@ -439,12 +534,16 @@ write(ADDR_SIGN_RND, sign_rnd);
 write(ADDR_ENTROPY, entropy);
 
 // Trigger the core for performing Keygen + Signing
-write(ADDR_CTRL, KEYGEN_SIGN_CMD);  // (STATUS flag will be changed to 2'b00)
+write(ADDR_CTRL, KEYGEN_SIGN_CMD | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Reading the outputs
@@ -464,10 +563,11 @@ return signature;
 
 ## Signing with External Mu
 
-In this mode, the caller supplies a precomputed 512-bit mu value instead of a message. The core skips the internal mu derivation (H(tr || msg)) and uses the provided mu directly. The message register is ignored.
+In this mode, the caller supplies a precomputed 64-byte mu in place of a message, derived as described in [What is actually absorbed](#what-is-actually-absorbed-m--0x00--0x00--m). The core skips the internal mu derivation, uses the supplied mu directly, and ignores the message register.
 
 ```cpp
 Input:
+    param_set
     sk_in
     external_mu
     sign_rnd
@@ -482,6 +582,9 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_SK_IN, sk_in);
 write(ADDR_EXTERNAL_MU, external_mu);
@@ -489,13 +592,17 @@ write(ADDR_SIGN_RND, sign_rnd);
 write(ADDR_ENTROPY, entropy);
 
 // Trigger the core for performing Signing with external mu
-// CTRL = SIGN_CMD | EXTERNAL_MU
-write(ADDR_CTRL, SIGN_CMD | EXTERNAL_MU);  // (STATUS flag will be changed to 2'b00)
+// CTRL = SIGN_CMD | EXTERNAL_MU | PARAM_SET(param_set)
+write(ADDR_CTRL, SIGN_CMD | EXTERNAL_MU | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Reading the outputs
@@ -515,10 +622,11 @@ return signature;
 
 ## Verifying with External Mu
 
-In this mode, the caller supplies a precomputed 512-bit mu value instead of a message. The core skips the internal mu derivation and uses the provided mu directly. The message register is ignored.
+In this mode, the caller supplies a precomputed 512-bit mu value instead of a message. The core skips the internal mu derivation and uses the provided mu directly. The message register is ignored. Derive mu as described in [Signing with External Mu](#signing-with-external-mu).
 
 ```cpp
 Input:
+    param_set
     external_mu
     pk
     signature
@@ -533,30 +641,41 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_EXTERNAL_MU, external_mu);
 write(ADDR_PK, pk);
 write(ADDR_SIGNATURE, signature);
 
 // Trigger the core for performing Verifying with external mu
-// CTRL = VERIFY_CMD | EXTERNAL_MU
-write(ADDR_CTRL, VERIFY_CMD | EXTERNAL_MU);  // (STATUS flag will be changed to 2'b00)
+// CTRL = VERIFY_CMD | EXTERNAL_MU | PARAM_SET(param_set)
+write(ADDR_CTRL, VERIFY_CMD | EXTERNAL_MU | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
+}
 
 // Reading the outputs
 // VERIFY_PASS is the hardware pass/fail result. It is final by the time VALID is set.
 verify_pass         = read(ADDR_STATUS).VERIFY_PASS;
-verification_result = read(ADDR_VERIFICATION_RESULT);
+verification_result = read(ADDR_VERIFICATION_RESULT);  // 64 bytes
 
 // Optional fault-attack check: confirm hardware agrees with an independent
 // comparison of the recomputed c~ against the c~ segment of the signature.
-if (verify_pass != (verification_result == signature.c)) {
-    // fault detected - reject the signature
+// c~ is the first lambda/4 bytes of the signature: 32 (param_set 01),
+// 48 (10) or 64 (00). The rest of verification_result reads as zero.
+ctilde_len     = (param_set == 0b01) ? 32 : (param_set == 0b10) ? 48 : 64;
+ctilde_matches = (memcmp(verification_result, signature, ctilde_len) == 0);
+if (verify_pass != ctilde_matches) {
+    verify_pass = false;  // fault detected - reject the signature
 }
 
 // Zeroize (mandatory after every completed operation)
@@ -573,10 +692,11 @@ return verify_pass;
 
 ## Keygen + Signing with External Mu
 
-This mode combines keygen and signing using a precomputed mu. The core generates the key pair from the seed and signs using the provided mu, bypassing internal mu derivation. The message register is ignored.
+This mode combines keygen and signing using a precomputed mu. The core generates the key pair from the seed and signs using the provided mu, bypassing internal mu derivation. The message register is ignored. Derive mu as described in [Signing with External Mu](#signing-with-external-mu); tr is computed from the encoded public key that keygen produces from the same seed.
 
 ```cpp
 Input:
+    param_set
     seed
     external_mu
     sign_rnd
@@ -591,6 +711,9 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the required inputs
 write(ADDR_SEED, seed);
 write(ADDR_EXTERNAL_MU, external_mu);
@@ -598,13 +721,17 @@ write(ADDR_SIGN_RND, sign_rnd);
 write(ADDR_ENTROPY, entropy);
 
 // Trigger the core for performing Keygen + Signing with external mu
-// CTRL = KEYGEN_SIGN_CMD | EXTERNAL_MU
-write(ADDR_CTRL, KEYGEN_SIGN_CMD | EXTERNAL_MU);  // (STATUS flag will be changed to 2'b00)
+// CTRL = KEYGEN_SIGN_CMD | EXTERNAL_MU | PARAM_SET(param_set)
+write(ADDR_CTRL, KEYGEN_SIGN_CMD | EXTERNAL_MU | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
 // Wait for the operation to complete (STATUS flag should be 2'b10, i.e., READY=0, VALID=1).
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Reading the outputs
@@ -628,6 +755,7 @@ In this mode, the message is streamed one dword at a time instead of being writt
 
 ```cpp
 Input:
+    param_set
     sk_in
     sign_rnd
     entropy
@@ -644,6 +772,9 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the non-message inputs
 write(ADDR_SK_IN, sk_in);
 write(ADDR_SIGN_RND, sign_rnd);
@@ -652,13 +783,17 @@ write(ADDR_CTX_SIZE, ctx_size);
 write(ADDR_CTX, ctx);
 
 // Trigger the core for performing Signing with streaming message
-// CTRL = SIGN_CMD | STREAM_MSG
-write(ADDR_CTRL, SIGN_CMD | STREAM_MSG);  // (STATUS flag will be changed to 2'b00)
+// CTRL = SIGN_CMD | STREAM_MSG | PARAM_SET(param_set)
+write(ADDR_CTRL, SIGN_CMD | STREAM_MSG | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
-// Wait for MSG_STREAM_READY (STATUS bit [2])
+// Wait for MSG_STREAM_READY (STATUS bit [2]), or for ERROR
 read_data = 0;
 while (read_data == 0) {
-    read_data = read(ADDR_STATUS) & 0x4;
+    read_data = read(ADDR_STATUS) & (MSG_STREAM_READY | STATUS_ERROR);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Set MSG_STROBE to 0xF to indicate full dwords
@@ -684,6 +819,10 @@ read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
+}
 
 // Reading the outputs
 signature = read(ADDR_SIGNATURE);
@@ -706,6 +845,7 @@ Same streaming protocol as signing, but for signature verification.
 
 ```cpp
 Input:
+    param_set
     pk
     signature
     ctx_size
@@ -722,6 +862,9 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the non-message inputs
 write(ADDR_PK, pk);
 write(ADDR_SIGNATURE, signature);
@@ -729,13 +872,17 @@ write(ADDR_CTX_SIZE, ctx_size);
 write(ADDR_CTX, ctx);
 
 // Trigger the core for performing Verifying with streaming message
-// CTRL = VERIFY_CMD | STREAM_MSG
-write(ADDR_CTRL, VERIFY_CMD | STREAM_MSG);  // (STATUS flag will be changed to 2'b00)
+// CTRL = VERIFY_CMD | STREAM_MSG | PARAM_SET(param_set)
+write(ADDR_CTRL, VERIFY_CMD | STREAM_MSG | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
-// Wait for MSG_STREAM_READY (STATUS bit [2])
+// Wait for MSG_STREAM_READY (STATUS bit [2]), or for ERROR
 read_data = 0;
 while (read_data == 0) {
-    read_data = read(ADDR_STATUS) & 0x4;
+    read_data = read(ADDR_STATUS) & (MSG_STREAM_READY | STATUS_ERROR);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Set MSG_STROBE to 0xF to indicate full dwords
@@ -755,16 +902,24 @@ read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
+}
 
 // Reading the outputs
 // VERIFY_PASS is the hardware pass/fail result. It is final by the time VALID is set.
 verify_pass         = read(ADDR_STATUS).VERIFY_PASS;
-verification_result = read(ADDR_VERIFICATION_RESULT);
+verification_result = read(ADDR_VERIFICATION_RESULT);  // 64 bytes
 
 // Optional fault-attack check: confirm hardware agrees with an independent
 // comparison of the recomputed c~ against the c~ segment of the signature.
-if (verify_pass != (verification_result == signature.c)) {
-    // fault detected - reject the signature
+// c~ is the first lambda/4 bytes of the signature: 32 (param_set 01),
+// 48 (10) or 64 (00). The rest of verification_result reads as zero.
+ctilde_len     = (param_set == 0b01) ? 32 : (param_set == 0b10) ? 48 : 64;
+ctilde_matches = (memcmp(verification_result, signature, ctilde_len) == 0);
+if (verify_pass != ctilde_matches) {
+    verify_pass = false;  // fault detected - reject the signature
 }
 
 // Zeroize (mandatory after every completed operation)
@@ -785,6 +940,7 @@ Combines keygen and signing with a streamed message.
 
 ```cpp
 Input:
+    param_set
     seed
     sign_rnd
     entropy
@@ -801,6 +957,9 @@ while (read_data == 0) {
     read_data = read(ADDR_STATUS);
 }
 
+// Select the parameter set before loading any input register
+write(ADDR_CTRL, PARAM_SET(param_set));
+
 // Feed the non-message inputs
 write(ADDR_SEED, seed);
 write(ADDR_SIGN_RND, sign_rnd);
@@ -809,13 +968,17 @@ write(ADDR_CTX_SIZE, ctx_size);
 write(ADDR_CTX, ctx);
 
 // Trigger the core for performing Keygen + Signing with streaming message
-// CTRL = KEYGEN_SIGN_CMD | STREAM_MSG
-write(ADDR_CTRL, KEYGEN_SIGN_CMD | STREAM_MSG);  // (STATUS flag will be changed to 2'b00)
+// CTRL = KEYGEN_SIGN_CMD | STREAM_MSG | PARAM_SET(param_set)
+write(ADDR_CTRL, KEYGEN_SIGN_CMD | STREAM_MSG | PARAM_SET(param_set));  // (STATUS flag will be changed to 2'b00)
 
-// Wait for MSG_STREAM_READY (STATUS bit [2])
+// Wait for MSG_STREAM_READY (STATUS bit [2]), or for ERROR
 read_data = 0;
 while (read_data == 0) {
-    read_data = read(ADDR_STATUS) & 0x4;
+    read_data = read(ADDR_STATUS) & (MSG_STREAM_READY | STATUS_ERROR);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Set MSG_STROBE to 0xF to indicate full dwords
@@ -834,6 +997,10 @@ write(ADDR_MSG[0], last_dword);
 read_data = 0;
 while (read_data == 0) {
     read_data = read(ADDR_STATUS);
+}
+if (read_data & STATUS_ERROR) {
+    write(ADDR_CTRL, ZEROIZE_CMD);  // operation failed; no output is valid
+    return error;
 }
 
 // Reading the outputs
@@ -883,7 +1050,10 @@ Arithmetic masking (`MASKING_EN = 1`) adds no cycles; its cost is area. The mask
 - Latency is measured in RTL simulation with `SRAM_LATENCY = 1`, from the rising to the falling edge of the core busy indication, and excludes register input loading and output readback. The "Unprotected" configuration uses `MASKING_EN = 0` and `SHA3_MASKING_EN = 0`.
 - Time and performance columns are computed from the v3.0 latency. The v2.0 columns are the Rev 2p0 published results, kept for comparison.
 - Signing latency depends on the number of rejection-sampling rounds (FIPS 204 average for ML-DSA-87: 3.85). For v3.0, "Signing (Ave)" is a measured 4-round signature, and "Signing (1 round)" is derived from it: each additional round adds 26,694 cycles (unprotected) or 29,634 cycles (protected). The v2.0 "Signing (Ave)" was estimated as 4 x "Signing (1 round)".
-- CNSA 2.0 only allows the highest security level (Level-5) for PQC which is ML-DSA-87, and **Adams Bridge only supports ML-DSA-87 parameter set.**
+- CNSA 2.0 only allows the highest security level (Level-5) for PQC, which is
+  ML-DSA-87, and that is the reset default of the `PARAM_SET` field. The latency
+  figures in this section are measured at ML-DSA-87. ML-DSA-44 and ML-DSA-65 are
+  also supported; their latency is not reported here.
 - For total Adams Bridge area results, see the Area Results section in [AdamsBridgeHardwareSpecification.md](AdamsBridgeHardwareSpecification.md).
 - The design is converging today at 600MHz at low, med & high voltage corners. (We have noticed the design converging to 1 GHz on a latest process node.)
 
@@ -899,6 +1069,8 @@ The value of k and l is determined based on the security level of the system def
 
 | Algorithm Name | Security Level | k   | l   |
 | :------------- | :------------- | :-- | :-- |
+| ML-DSA-44      | Level-2        | 4   | 4   |
+| ML-DSA-65      | Level-3        | 6   | 5   |
 | ML-DSA-87      | Level-5        | 8   | 7   |
 
 In the hardware design, using an instruction-set processor yields a smaller, simpler, and more controllable design. By fine-tuning hardware acceleration, we achieve efficiency without excessive logic overhead. We implement all computation blocks in hardware while maintaining flexibility for future extensions. This adaptability proves crucial in a rapidly evolving field like post-quantum cryptography (PQC), even amidst existing HW architectures.

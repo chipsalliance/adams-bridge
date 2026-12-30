@@ -83,8 +83,8 @@ addrmap abr_reg {
         field {desc = "Enable streaming mode to get message for signing/verifying operation"; swwe = abr_ready; hwclr;} STREAM_MSG = 1'b0;
         field {desc = "ML-DSA parameter set selection (FIPS 204 Table 1). This can be:
                 [br]            00 for ML-DSA-87 (category 5, the reset default)
-                [br]            01 for ML-DSA-44 (category 2, not yet implemented)
-                [br]            10 for ML-DSA-65 (category 3, not yet implemented)
+                [br]            01 for ML-DSA-44 (category 2)
+                [br]            10 for ML-DSA-65 (category 3)
                 [br]            11 reserved
                 [br] A write to this register while the core is ready selects the
                 [br] written set if that set is implemented, including 00, so software can
@@ -94,9 +94,8 @@ addrmap abr_reg {
                 [br] for the whole operation, so it cannot be changed mid-operation.
                 [br] The field is write-only and reads as 0; the selected
                 [br] set stays in effect until the next accepted write, zeroize or reset.
-                [br] A command issued with the reserved encoding, or with an encoding
-                [br] that is not yet implemented, sets MLDSA_STATUS.ERROR and does not
-                [br] run; such a write without a command is ignored."; swwe = abr_ready; swmod; hwclr;} PARAM_SET[2] = 2'b0;
+                [br] A command issued with the reserved encoding sets MLDSA_STATUS.ERROR
+                [br] and does not run; a reserved write without a command is ignored."; swwe = abr_ready; swmod; hwclr;} PARAM_SET[2] = 2'b0;
     
     } MLDSA_CTRL;
 
@@ -184,7 +183,10 @@ addrmap abr_reg {
     reg {
         name = "MLDSA component message register type definition";
         desc = "16 32-bit registers storing the message.
-                The message can be a fixed size of 512-bit value in [0 : 2^512-1].";
+                The message can be a fixed size of 512-bit value in [0 : 2^512-1].
+                [br] Software writes only M; the two prefix bytes
+                [br] are prepended by hardware and must not be included.
+                [br] This is identical for every ML-DSA parameter set.";
 
         default sw = w;
         default hw = rw;

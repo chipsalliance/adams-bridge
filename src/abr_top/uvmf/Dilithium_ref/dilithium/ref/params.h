@@ -3,6 +3,13 @@
 
 #include "config.h"
 
+/*
+ * sign.c fixes c~ at SEEDBYTES*2 (64 bytes) for every DILITHIUM_MODE. FIPS 204
+ * uses lambda/4 bytes of c~: 32 for ML-DSA-44 and 48 for ML-DSA-65. Signatures
+ * built with DILITHIUM_MODE 2 or 3 therefore do not match FIPS 204 and must not
+ * be used as ML-DSA-44/65 reference vectors. Key generation is not affected.
+ */
+
 #define SEEDBYTES 32
 #define CRHBYTES 64
 #define N 256
