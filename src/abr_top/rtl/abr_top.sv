@@ -94,6 +94,7 @@ module abr_top
   logic zeroize_reg;
 
   abr_sampler_mode_e         sampler_mode;
+  logic                      mlkem_eta3;
   logic                      sha3_start;
   logic                      sha3_masked;
   logic                      msg_start;
@@ -380,7 +381,7 @@ module abr_top
 
   // Arithmetic-share splitter masks come from the masking PRNG (gen_mask_prng);
   // the NTT LFSR streams keep only the shuffling indices.
-  localparam int MASK_PRNG_W = 384;
+  localparam int MASK_PRNG_W = abr_sampler_pkg::CBD_MASK_RAND_W; // 576
   logic [MASK_PRNG_W-1:0] mask_prng_rand;
   logic mask_prng_ready;
   logic [1:0][ABR_MEM_DATA_WIDTH-1:0] splitter_rand;
@@ -526,6 +527,7 @@ abr_ctrl_inst
 
   //sampler interface
   .sampler_mode_o(sampler_mode),
+  .mlkem_eta3_o(mlkem_eta3),
   .sha3_start_o(sha3_start), //start the sha3 engine
   .sha3_masked_o(sha3_masked), //masking enable signal for the sha3 engine
   .msg_start_o(msg_start), //start a new message
@@ -731,6 +733,7 @@ sampler_top_inst
   .zeroize(zeroize_reg),
 
   .sampler_mode_i(sampler_mode),
+  .eta3_i(mlkem_eta3),
   .sha3_start_i(sha3_start), //start the sha3 engine
   .sha3_masked_i(sha3_masked), //masking enable signal for the sha3 engine
   .msg_start_i(msg_start), //start a new message
@@ -1300,7 +1303,7 @@ end
 // as the Keccak PRNG seeds, so a dedicated enable would fire on the same cycle.
 // Slices: [95:0] -> sampler, decompress and skdecode share a;
 //         [191:96] -> skdecode share b;
-//         [383:0] -> masked CBD bank in the sampler (exclusive with all splitters);
+//         [575:0] -> masked CBD bank in the sampler (exclusive with all splitters);
 //         low bits -> masked ciphertext comparison and message decode,
 //         [MU_RAND_W-1:0] (= [95:0]) -> masked mu, [255:0] -> key selector;
 //         each exclusive with every other consumer (MaskPrng*Exclusive_A).

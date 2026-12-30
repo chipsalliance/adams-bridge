@@ -78,9 +78,26 @@ module cbd_sampler_tb
   logic                                          piso_hold;
   logic [CBD_NUM_SAMPLERS-1:0][CBD_SAMPLE_W-1:0] piso_data;
 
+  //The sampler lanes are sized for eta1 = 3. This TB exercises eta = 2, so
+  //each 4-bit sample is zero extended into its lane, as in abr_sampler_top.
+  localparam CBD_LANE_W = 2*abr_params_pkg::MLKEM_ETA1_MAX;
+  logic [CBD_NUM_SAMPLERS-1:0][CBD_LANE_W-1:0]   dut_data_i;
+  always_comb begin
+    for (int i = 0; i < CBD_NUM_SAMPLERS; i++)
+      dut_data_i[i] = CBD_LANE_W'(piso_data[i]);
+  end
+
   //output data
   logic                                         data_valid_o;
   logic [CBD_VLD_SAMPLES-1:0][MLKEM_Q_WIDTH-1:0] data_o;
+
+  //Directly driven sampler for the exhaustive eta1 = 3 / eta = 2 check.
+  logic                                          sweep_valid_i;
+  logic                                          sweep_eta3;
+  logic [CBD_NUM_SAMPLERS-1:0][CBD_LANE_W-1:0]   sweep_data_i;
+  logic                                          sweep_hold_o;
+  logic                                          sweep_valid_o;
+  logic [CBD_VLD_SAMPLES-1:0][MLKEM_Q_WIDTH-1:0] sweep_data_o;
 
   logic zeroize;
 
@@ -140,11 +157,25 @@ module cbd_sampler_tb
   //input data
   .data_valid_i(piso_valid),
   .data_hold_o(piso_hold),
-  .data_i(piso_data),
+  .data_i(dut_data_i),
+  .eta3_i(1'b0),
 
   //output data
   .data_valid_o(data_valid_o),
   .data_o(data_o)
+  );
+
+  cbd_sampler_ctrl
+  dut_sweep (
+  .clk(clk_i),
+  .rst_b(rst_ni),
+  .zeroize(zeroize),
+  .data_valid_i(sweep_valid_i),
+  .data_hold_o(sweep_hold_o),
+  .data_i(sweep_data_i),
+  .eta3_i(sweep_eta3),
+  .data_valid_o(sweep_valid_o),
+  .data_o(sweep_data_o)
   );
 
   //----------------------------------------------------------------
@@ -214,6 +245,9 @@ module cbd_sampler_tb
       zeroize       = 0;
       data_valid_i  = '0;
       data_i        = '0;
+      sweep_valid_i = '0;
+      sweep_eta3    = '0;
+      sweep_data_i  = '0;
 
     end
   endtask // init_dut
@@ -310,6 +344,63 @@ module cbd_sampler_tb
 
     end
   endtask // write_single_msg
+
+  //----------------------------------------------------------------
+  // cbd_ref()
+  //
+  // FIPS 203 SamplePolyCBD for one coefficient: the first eta bits
+  // minus the next eta bits, reduced mod q.
+  //----------------------------------------------------------------
+  function automatic logic [MLKEM_Q_WIDTH-1:0] cbd_ref(logic [CBD_LANE_W-1:0] x, bit eta3);
+    int eta, b, c;
+    eta = eta3 ? 3 : 2;
+    b = 0;
+    c = 0;
+    for (int i = 0; i < eta; i++) begin
+      b += x[i];
+      c += x[i+eta];
+    end
+    return (b >= c) ? MLKEM_Q_WIDTH'(b - c) : MLKEM_Q_WIDTH'(MLKEM_Q + b - c);
+  endfunction
+
+  //----------------------------------------------------------------
+  // run_eta_sweep()
+  //
+  // Applies every 6-bit lane value at eta1 = 3 and at eta = 2,
+  // switching eta on every clock, with distinct values in each lane.
+  //----------------------------------------------------------------
+  task run_eta_sweep;
+    logic [MLKEM_Q_WIDTH-1:0] exp;
+    int checks;
+    checks = 0;
+    for (int x = 0; x < 2**CBD_LANE_W; x++) begin
+      for (int e = 0; e < 2; e++) begin
+        sweep_valid_i <= 1;
+        sweep_eta3    <= (e == 0);
+        for (int i = 0; i < CBD_NUM_SAMPLERS; i++)
+          sweep_data_i[i] <= CBD_LANE_W'(x + 17*i);
+        @(posedge clk_tb);
+        #1;
+        if (sweep_valid_o !== 1'b1) begin
+          $display("[%t] eta sweep: data_valid_o low for x=%0d eta3=%0d", $time, x, sweep_eta3);
+          error_ctr += 1;
+        end
+        for (int i = 0; i < CBD_VLD_SAMPLES; i++) begin
+          exp = cbd_ref(sweep_data_i[i], sweep_eta3);
+          checks += 1;
+          if (sweep_data_o[i] !== exp) begin
+            $display("[%t] eta sweep mismatch: lane %0d x=%h eta3=%0d actual %0d expected %0d",
+                     $time, i, sweep_data_i[i], sweep_eta3, sweep_data_o[i], exp);
+            error_ctr += 1;
+          end
+        end
+      end
+    end
+    sweep_valid_i <= 0;
+    @(posedge clk_tb);
+    $display("*** eta sweep: %0d lane checks", checks);
+    tc_ctr++;
+  endtask
 
   //----------------------------------------------------------------
   // gen_rand_test_vectors()
@@ -417,6 +508,8 @@ module cbd_sampler_tb
 
       init_sim();
       reset_dut();
+
+      run_eta_sweep();
 
       gen_rand_test_vectors();
       run_rand_test();

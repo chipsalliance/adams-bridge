@@ -457,7 +457,7 @@ end
         abr_sampler_top.zeroize_cbd == abr_sampler_top.zeroize_cbd | abr_sampler_top.sampler_done &&
         abr_sampler_top.zeroize_sha3 == abr_sampler_top.zeroize_sha3 | abr_sampler_top.sampler_done &&
         abr_sampler_top.zeroize_piso == abr_sampler_top.zeroize_piso | abr_sampler_top.sampler_done &&
-        abr_sampler_top.piso_mode == ABR_CBD_MODE
+        abr_sampler_top.piso_mode == (abr_sampler_top.eta3_i ? ABR_CBD3_MODE : ABR_CBD_MODE)
         ;
     endproperty
     a_mode_mux_abr_cbd_sampler: assert property (disable iff (!pi_rst_b) mode_mux_ABR_CBD_SAMPLER_p);
@@ -572,10 +572,24 @@ end
     endproperty
     a_signal_exp_piso_data: assert property (disable iff (!pi_rst_b || pi_zeroize) signal_EXP_PISO_DATA_p);
 
-    // Checks if EXP_MASK input data is extracted correctly from piso output data
-    property signal_CBD_PISO_DATA_p;
-        abr_sampler_top.cbd_piso_data == abr_sampler_top.piso_data[CBD_PISO_OUTPUT_RATE-1 : 0];
+    // Checks if CBD input data is extracted correctly from piso output data. Each
+    // lane takes CBD_SAMPLE_W_3 bits for eta = 3 and CBD_SAMPLE_W bits, zero
+    // extended to CBD_SAMPLE_W_MAX, for eta = 2.
+    function automatic logic fv_cbd_piso_data_ok(
+        input logic [CBD_NUM_SAMPLERS-1:0][CBD_SAMPLE_W_MAX-1:0] cbd,
+        input logic [REJS_PISO_OUTPUT_RATE-1:0]                  piso,
+        input logic                                              eta3);
+        fv_cbd_piso_data_ok = 1'b1;
+        for (int i = 0; i < CBD_NUM_SAMPLERS; i++) begin
+            if (cbd[i] != (eta3 ? CBD_SAMPLE_W_MAX'(piso[i*CBD_SAMPLE_W_3 +: CBD_SAMPLE_W_3]) :
+                                  CBD_SAMPLE_W_MAX'(piso[i*CBD_SAMPLE_W +: CBD_SAMPLE_W])))
+                fv_cbd_piso_data_ok = 1'b0;
+        end
+    endfunction
 
+    property signal_CBD_PISO_DATA_p;
+        fv_cbd_piso_data_ok(abr_sampler_top.cbd_piso_data, abr_sampler_top.piso_data,
+                            abr_sampler_top.eta3_i);
     endproperty
     a_signal_cbd_piso_data: assert property (disable iff (!pi_rst_b || pi_zeroize) signal_CBD_PISO_DATA_p);
 

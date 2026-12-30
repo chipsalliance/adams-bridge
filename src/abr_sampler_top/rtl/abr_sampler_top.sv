@@ -33,6 +33,8 @@ module abr_sampler_top
 
   //input
   input abr_sampler_mode_e sampler_mode_i,
+  //Active ML-KEM parameter set uses eta1 = 3 (ML-KEM-512 only). Public.
+  input logic              eta3_i,
 
   input logic                    sha3_start_i,
   input logic                    sha3_masked_i,
@@ -172,7 +174,7 @@ module abr_sampler_top
   //cbd
   logic                                               cbd_piso_dv;
   logic                                               cbd_piso_hold;
-  logic [CBD_NUM_SAMPLERS-1:0][CBD_SAMPLE_W-1:0]      cbd_piso_data;
+  logic [CBD_NUM_SAMPLERS-1:0][CBD_SAMPLE_W_MAX-1:0]  cbd_piso_data;
 
   logic                                               cbd_dv;
   logic [CBD_VLD_SAMPLES-1:0][MLKEM_Q_WIDTH-1:0]      cbd_data;
@@ -340,7 +342,7 @@ module abr_sampler_top
         zeroize_cbd |= sampler_done;
         zeroize_sha3 |= sampler_done;
         zeroize_piso |= sampler_done;
-        piso_mode = ABR_CBD_MODE;
+        piso_mode = eta3_i ? ABR_CBD3_MODE : ABR_CBD_MODE;
       end
       ABR_SAMPLER_NONE: begin
         //do nothing
@@ -550,12 +552,12 @@ endgenerate
 
   //Multi-rate piso
   abr_piso_multi #(
-    .NUM_MODES(5),
+    .NUM_MODES(6),
     .PISO_BUFFER_W(REJS_PISO_BUFFER_W),
     .PISO_ACT_INPUT_RATE(REJS_PISO_INPUT_RATE),
     .PISO_ACT_OUTPUT_RATE(REJS_PISO_OUTPUT_RATE),
-    .INPUT_RATES('{REJS_PISO_INPUT_RATE, REJB_PISO_INPUT_RATE, EXP_PISO_INPUT_RATE, SIB_PISO_INPUT_RATE, CBD_PISO_INPUT_RATE}),
-    .OUTPUT_RATES('{REJS_PISO_OUTPUT_RATE, REJB_PISO_OUTPUT_RATE, EXP_PISO_OUTPUT_RATE, SIB_PISO_OUTPUT_RATE, CBD_PISO_OUTPUT_RATE})
+    .INPUT_RATES('{REJS_PISO_INPUT_RATE, REJB_PISO_INPUT_RATE, EXP_PISO_INPUT_RATE, SIB_PISO_INPUT_RATE, CBD_PISO_INPUT_RATE, CBD_PISO_INPUT_RATE}),
+    .OUTPUT_RATES('{REJS_PISO_OUTPUT_RATE, REJB_PISO_OUTPUT_RATE, EXP_PISO_OUTPUT_RATE, SIB_PISO_OUTPUT_RATE, CBD_PISO_OUTPUT_RATE, CBD_PISO_OUTPUT_RATE_3})
   ) abr_piso_inst (
     .clk(clk),
     .rst_b(rst_b),
@@ -629,7 +631,17 @@ endgenerate
   always_comb rejb_piso_data = piso_data[REJB_PISO_OUTPUT_RATE-1:0];
   always_comb exp_piso_data = piso_data[EXP_PISO_OUTPUT_RATE-1:0];
   always_comb sib_piso_data = piso_data[SIB_PISO_OUTPUT_RATE-1:0];
-  always_comb cbd_piso_data = piso_data[CBD_PISO_OUTPUT_RATE-1:0];
+  //Unpack CBD samples into fixed width lanes. At eta1 = 3 the samples are 6 bits
+  //wide; at eta = 2 they are 4 bits and are zero extended into the same lanes,
+  //which is arithmetically inert because the sampler only reads 2*eta bits.
+  always_comb begin
+    for (int unsigned i = 0; i < CBD_NUM_SAMPLERS; i++) begin
+      if (eta3_i)
+        cbd_piso_data[i] = piso_data[i*CBD_SAMPLE_W_3 +: CBD_SAMPLE_W_3];
+      else
+        cbd_piso_data[i] = CBD_SAMPLE_W_MAX'(piso_data[i*CBD_SAMPLE_W +: CBD_SAMPLE_W]);
+    end
+  end
 
   rej_sampler_ctrl#(
     .REJ_NUM_SAMPLERS(MLDSA_REJS_NUM_SAMPLERS),
@@ -811,6 +823,7 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
   .data_valid_i(cbd_piso_dv),
   .data_hold_o(cbd_piso_hold),
   .data_i(cbd_piso_data),
+  .eta3_i(eta3_i),
 
   //output data
   .data_valid_o(cbd_dv),
@@ -821,7 +834,12 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
   // Share-1 buffer slaved to abr_piso_inst, fed from Keccak share 1; four
   // masked CBD lanes; one fresh value in [0, q) per Boolean-to-arithmetic
   // conversion. Latency 3.
-  logic [CBD_PISO_OUTPUT_RATE-1:0]                    cbd_s0_bits, cbd_s1_bits;
+  // The lanes are built for eta = 3 (six bits each). At eta = 2 the four
+  // sample bits b3..b0 enter as {0, b3, b2, 0, b1, b0}: both shares of the
+  // padding bits are the public constant 0, so each lane still computes
+  // (b0 + b1) - (b2 + b3), and the conversions of the padding bits only add
+  // fresh randomness to the share sums.
+  logic [CBD_NUM_SAMPLERS-1:0][CBD_SAMPLE_W_MAX-1:0]  cbd_s0_bits, cbd_s1_bits;
   logic                                               cbd_m_in_valid;
   logic [CBD_NUM_SAMPLERS-1:0][MLKEM_Q_WIDTH-1:0]     cbd_m_s0, cbd_m_s1;
   logic [CBD_NUM_SAMPLERS-1:0]                        cbd_m_lane_valid;
@@ -829,15 +847,21 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
 
   generate
     if (MaskedCbd) begin : g_masked_cbd
-      // One CBD op converts ABR_COEFF_CNT/4 chunks of CBD_PISO_OUTPUT_RATE
-      // bits (1024 for eta = 2), all taken from the first squeezed block.
+      // One CBD op converts ABR_COEFF_CNT/4 chunks: CBD_S1_W bits (1024) at
+      // eta = 2, all from the first squeezed block, and CBD_S1_W_3 bits (1536)
+      // at eta = 3, the whole first block and the low CBD_S1_B2_W bits (448)
+      // of the second.
       localparam int CBD_S1_CHUNKS = ABR_COEFF_CNT / CBD_NUM_SAMPLERS;
       localparam int CBD_S1_W      = CBD_S1_CHUNKS * CBD_PISO_OUTPUT_RATE;
+      localparam int CBD_S1_W_3    = CBD_S1_CHUNKS * CBD_PISO_OUTPUT_RATE_3;
+      localparam int CBD_S1_B2_W   = CBD_S1_W_3 - CBD_PISO_INPUT_RATE;
+      localparam int CBD_S1_IDX_W  = $clog2(CBD_S1_CHUNKS);
 
-      logic [CBD_PISO_OUTPUT_RATE-1:0] piso_s1_data;
-      logic [CBD_S1_W-1:0]             s1_buf_q;
-      logic                            s1_loaded_q;
-      logic                            s1_clr, s1_wr, s1_rd;
+      logic [CBD_PISO_OUTPUT_RATE_3-1:0] piso_s1_data;
+      logic [CBD_S1_W_3-1:0]             s1_buf_q;
+      logic [CBD_S1_IDX_W-1:0]           s1_idx_q;
+      logic                              s1_loaded_q, s1_b2_loaded_q;
+      logic                              s1_clr, s1_wr, s1_wr_b2, s1_rd;
       logic [CBD_MASK_RAND_W-1:0]      cbd_rand_gated;
       logic [CBD_MASK_RAND_N*MLKEM_Q_WIDTH-1:0] cbd_r;
       logic [ABR_MEM_ADDR_WIDTH-1:0]   addr_d1, addr_d2, addr_d3;
@@ -845,11 +869,14 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
       // are public; share 0 and share 1 stay on separate inputs.
       localparam int MU_RAND_W = CBD_SAMPLE_W * CBD_MASK_RAND_K;
       logic                            l0_valid;
-      logic [CBD_SAMPLE_W-1:0]         l0_b_s0, l0_b_s1;
+      logic [CBD_SAMPLE_W_MAX-1:0]     l0_b_s0, l0_b_s1;
       logic                            mu_lane_valid;
 
       if (CBD_S1_W > CBD_PISO_INPUT_RATE) begin : gen_cbd_s1_w_check
         $error("Masked CBD share-1 buffer needs more than one SHAKE256 block");
+      end
+      if ((CBD_S1_B2_W <= 0) || (CBD_S1_B2_W > CBD_PISO_INPUT_RATE)) begin : gen_cbd_s1_w3_check
+        $error("Masked CBD share-1 buffer at eta = 3 must span exactly two SHAKE256 blocks");
       end
 
       always_ff @(posedge clk or negedge rst_b) begin
@@ -866,36 +893,69 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
       end
 
       // Share 1 of the first block is loaded in the cycle the main PISO accepts
-      // the block's share 0 (it is empty then), and shifted by one chunk with
-      // every main PISO read, so piso_s1_data is the share-1 twin of
-      // cbd_piso_data. Later blocks are not loaded: their chunks are never
-      // consumed (MaskedCbdS1Equiv_A). Cleared at sampler_done and whenever
-      // the bank is off. Holds share-1 bits only.
-      always_comb s1_clr = zeroize_piso | ~cbd_masked_q;
-      always_comb s1_wr  = sha3_piso_dv & ~sha3_state_hold & cbd_masked_q & ~s1_loaded_q;
-      always_comb s1_rd  = piso_dv & ~piso_hold & cbd_masked_q;
+      // the block's share 0 (it is empty then); at eta = 3 the low CBD_S1_B2_W
+      // bits of the second block are loaded in the cycle the main PISO accepts
+      // that block. Both land at fixed positions, so s1_buf_q holds share 1 of
+      // the bits the op consumes in PISO order, and s1_idx_q (the number of
+      // main PISO reads) selects the share-1 twin of cbd_piso_data. Later
+      // blocks are not loaded: their chunks are never consumed
+      // (MaskedCbdS1Equiv_A). At eta = 2 only the low CBD_S1_W bits are kept.
+      // Cleared at sampler_done and whenever the bank is off. Holds share-1
+      // bits only.
+      always_comb s1_clr   = zeroize_piso | ~cbd_masked_q;
+      always_comb s1_wr    = sha3_piso_dv & ~sha3_state_hold & cbd_masked_q & ~s1_loaded_q;
+      always_comb s1_wr_b2 = sha3_piso_dv & ~sha3_state_hold & cbd_masked_q & eta3_i &
+                             s1_loaded_q & ~s1_b2_loaded_q;
+      always_comb s1_rd    = piso_dv & ~piso_hold & cbd_masked_q;
 
       always_ff @(posedge clk or negedge rst_b) begin
         if (!rst_b) begin
-          s1_buf_q    <= '0;
-          s1_loaded_q <= 1'b0;
+          s1_buf_q       <= '0;
+          s1_idx_q       <= '0;
+          s1_loaded_q    <= 1'b0;
+          s1_b2_loaded_q <= 1'b0;
         end else if (s1_clr) begin
-          s1_buf_q    <= '0;
-          s1_loaded_q <= 1'b0;
-        end else if (s1_wr) begin
-          s1_buf_q    <= sha3_state_o[1][CBD_S1_W-1:0];
-          s1_loaded_q <= 1'b1;
-        end else if (s1_rd) begin
-          s1_buf_q    <= {{CBD_PISO_OUTPUT_RATE{1'b0}}, s1_buf_q[CBD_S1_W-1:CBD_PISO_OUTPUT_RATE]};
+          s1_buf_q       <= '0;
+          s1_idx_q       <= '0;
+          s1_loaded_q    <= 1'b0;
+          s1_b2_loaded_q <= 1'b0;
+        end else begin
+          if (s1_wr) begin
+            s1_buf_q[CBD_PISO_INPUT_RATE-1:0] <= sha3_state_o[1][CBD_PISO_INPUT_RATE-1:0] &
+                                                 {{(CBD_PISO_INPUT_RATE-CBD_S1_W){eta3_i}}, {CBD_S1_W{1'b1}}};
+            s1_loaded_q <= 1'b1;
+          end
+          if (s1_wr_b2) begin
+            s1_buf_q[CBD_S1_W_3-1:CBD_PISO_INPUT_RATE] <= sha3_state_o[1][CBD_S1_B2_W-1:0];
+            s1_b2_loaded_q <= 1'b1;
+          end
+          if (s1_rd) begin
+            s1_idx_q <= s1_idx_q + 1'b1;
+          end
         end
       end
-      always_comb piso_s1_data = s1_buf_q[CBD_PISO_OUTPUT_RATE-1:0];
+      always_comb begin
+        if (eta3_i) piso_s1_data = s1_buf_q[s1_idx_q*CBD_PISO_OUTPUT_RATE_3 +: CBD_PISO_OUTPUT_RATE_3];
+        else        piso_s1_data = CBD_PISO_OUTPUT_RATE_3'(s1_buf_q[s1_idx_q*CBD_PISO_OUTPUT_RATE +: CBD_PISO_OUTPUT_RATE]);
+      end
 
       // cbd_dv already excludes the sampler_done cycle (zeroize_cbd), in which
       // the PISO still presents a 65th chunk that must not be converted.
       always_comb cbd_m_in_valid = cbd_dv & cbd_masked_q;
-      always_comb cbd_s0_bits    = cbd_piso_data & {CBD_PISO_OUTPUT_RATE{cbd_masked_q}};
-      always_comb cbd_s1_bits    = piso_s1_data;
+      // eta = 2 lanes: b3..b0 -> {0, b3, b2, 0, b1, b0} (CBD_SAMPLE_W = 4).
+      always_comb begin
+        for (int unsigned l = 0; l < CBD_NUM_SAMPLERS; l++) begin
+          if (eta3_i) begin
+            cbd_s0_bits[l] = cbd_piso_data[l] & {CBD_SAMPLE_W_MAX{cbd_masked_q}};
+            cbd_s1_bits[l] = piso_s1_data[l*CBD_SAMPLE_W_3 +: CBD_SAMPLE_W_3];
+          end else begin
+            cbd_s0_bits[l] = {1'b0, cbd_piso_data[l][3:2], 1'b0, cbd_piso_data[l][1:0]} &
+                             {CBD_SAMPLE_W_MAX{cbd_masked_q}};
+            cbd_s1_bits[l] = {1'b0, piso_s1_data[l*CBD_SAMPLE_W + 2 +: 2],
+                              1'b0, piso_s1_data[l*CBD_SAMPLE_W +: 2]};
+          end
+        end
+      end
       // Lane 0's values r[0..CBD_SAMPLE_W-1] (rand word [MU_RAND_W-1:0]) are
       // also drawn while the mu pass runs; the rest only for CBD.
       always_comb begin
@@ -918,16 +978,19 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
 
       always_comb begin
         l0_valid = cbd_m_in_valid | mu_valid_i;
-        l0_b_s0  = mu_mode_i ? mu_b_s0_i : cbd_s0_bits[0 +: CBD_SAMPLE_W];
-        l0_b_s1  = mu_mode_i ? mu_b_s1_i : cbd_s1_bits[0 +: CBD_SAMPLE_W];
+        l0_b_s0  = mu_mode_i ? CBD_SAMPLE_W_MAX'(mu_b_s0_i) : cbd_s0_bits[0];
+        l0_b_s1  = mu_mode_i ? CBD_SAMPLE_W_MAX'(mu_b_s1_i) : cbd_s1_bits[0];
       end
 
       for (genvar l = 0; l < CBD_NUM_SAMPLERS; l++) begin : g_lane
         if (l == 0) begin : g_l0
+          // The mu pass uses bits 0..CBD_SAMPLE_W-1 of lane 0; its padding
+          // bits carry the public constant 0 in both shares.
+          logic [CBD_SAMPLE_W_MAX*MLKEM_Q_WIDTH-1:0] l0_msg_s0, l0_msg_s1;
           abr_mlkem_masked_cbd_lane #(
             .Q  (MLKEM_Q),
             .QW (MLKEM_Q_WIDTH),
-            .ETA(MLKEM_ETA)
+            .ETA(MLKEM_ETA1_MAX)
           ) u_lane (
             .clk_i       (clk),
             .rst_b       (rst_b),
@@ -936,28 +999,30 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
             .mode_msg_i  (mu_mode_i),
             .b_s0_i      (l0_b_s0),
             .b_s1_i      (l0_b_s1),
-            .rnd_i       (cbd_r[0 +: CBD_SAMPLE_W*MLKEM_Q_WIDTH]),
+            .rnd_i       (cbd_r[0 +: CBD_SAMPLE_W_MAX*MLKEM_Q_WIDTH]),
             .msg_valid_o (mu_lane_valid),
-            .msg_s0_o    (mu_s0_o),
-            .msg_s1_o    (mu_s1_o),
+            .msg_s0_o    (l0_msg_s0),
+            .msg_s1_o    (l0_msg_s1),
             .coef_valid_o(cbd_m_lane_valid[l]),
             .coef_s0_o   (cbd_m_s0[l]),
             .coef_s1_o   (cbd_m_s1[l])
           );
+          always_comb mu_s0_o = l0_msg_s0[CBD_SAMPLE_W*MLKEM_Q_WIDTH-1:0];
+          always_comb mu_s1_o = l0_msg_s1[CBD_SAMPLE_W*MLKEM_Q_WIDTH-1:0];
         end else begin : g_ln
           abr_mlkem_masked_cbd_lane #(
             .Q  (MLKEM_Q),
             .QW (MLKEM_Q_WIDTH),
-            .ETA(MLKEM_ETA)
+            .ETA(MLKEM_ETA1_MAX)
           ) u_lane (
             .clk_i       (clk),
             .rst_b       (rst_b),
             .zeroize_i   (zeroize),
             .valid_i     (cbd_m_in_valid),
             .mode_msg_i  (1'b0),
-            .b_s0_i      (cbd_s0_bits[l*CBD_SAMPLE_W +: CBD_SAMPLE_W]),
-            .b_s1_i      (cbd_s1_bits[l*CBD_SAMPLE_W +: CBD_SAMPLE_W]),
-            .rnd_i       (cbd_r[l*CBD_SAMPLE_W*MLKEM_Q_WIDTH +: CBD_SAMPLE_W*MLKEM_Q_WIDTH]),
+            .b_s0_i      (cbd_s0_bits[l]),
+            .b_s1_i      (cbd_s1_bits[l]),
+            .rnd_i       (cbd_r[l*CBD_SAMPLE_W_MAX*MLKEM_Q_WIDTH +: CBD_SAMPLE_W_MAX*MLKEM_Q_WIDTH]),
             .msg_valid_o (),
             .msg_s0_o    (),
             .msg_s1_o    (),
@@ -989,12 +1054,23 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
       always_comb cbd_m_addr_d3 = addr_d3;
       always_comb cbd_m_active  = cbd_masked_q | (|cbd_m_v);
 
-      // Share-1 buffer control: every converted chunk has its share-1 block
-      // loaded; the load is the first block of the main PISO and never
+      // Share-1 buffer control: every converted chunk has its share-1 bits
+      // loaded (at eta = 3 a chunk reaching past the first block needs the
+      // second); the first load is the first block of the main PISO and never
       // coincides with a read; the buffer is empty whenever the bank is off.
       `ABR_ASSERT(MaskedCbdS1Loaded_A, cbd_m_in_valid |-> s1_loaded_q, clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdS1B2Loaded_A,
+          cbd_m_in_valid & eta3_i & ((int'(s1_idx_q) + 1) * CBD_PISO_OUTPUT_RATE_3 > CBD_PISO_INPUT_RATE) |->
+            s1_b2_loaded_q, clk, !rst_b)
       `ABR_ASSERT(MaskedCbdS1LoadAlone_A, s1_wr |-> !s1_rd, clk, !rst_b)
-      `ABR_ASSERT(MaskedCbdS1BufClear_A, !cbd_masked_q |=> (s1_buf_q == '0) && !s1_loaded_q, clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdS1BufClear_A,
+          !cbd_masked_q |=> (s1_buf_q == '0) && !s1_loaded_q && !s1_b2_loaded_q && (s1_idx_q == '0), clk, !rst_b)
+      // The read select depends on eta: it is fixed while the buffer holds an
+      // op's bits, and the main PISO runs in the matching CBD mode.
+      `ABR_ASSERT(MaskedCbdEtaStable_A, s1_loaded_q |-> $stable(eta3_i), clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdPisoMode_A,
+          cbd_masked_q & (sampler_mode_i == ABR_CBD_SAMPLER) |->
+            (piso_mode == (eta3_i ? ABR_CBD3_MODE : ABR_CBD_MODE)), clk, !rst_b)
       // Lane 0 sharing with the masked mu: the mu pass never overlaps a CBD op
       // or its conversions in flight; mu inputs only within the pass, zero
       // outside a valid row; the first mu conversion uses r drawn in the pass.
@@ -1019,7 +1095,7 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
           clk, !rst_b)
       `ABR_ASSERT(MaskedCbdS1ClearOnEntry_A, $rose(cbd_masked_q) |-> ($past(sha3_state_o[1]) == '0), clk, !rst_b)
       // While the bank is active, the per-conversion randomness is fresh every
-      // cycle (16 values mod q, ~187 bits; false-fire probability ~2^-187 for a
+      // cycle (24 values mod q, ~280 bits; false-fire probability ~2^-280 for a
       // uniform source).
       `ABR_ASSERT(MaskedCbdRandFresh_A,
           cbd_m_in_valid && $past(cbd_m_in_valid) |-> (cbd_r != $past(cbd_r)), clk, !rst_b)
@@ -1058,22 +1134,23 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
       // The load is the main PISO's first block (its buffer is empty).
       `ABR_ASSERT(MaskedCbdS1FirstBlock_A, s1_wr |-> (abr_piso_inst.buffer_wr_ptr == '0), clk, !rst_b)
       // Reference: a full-width share-1 PISO in lockstep with abr_piso_inst (same
-      // buffer width, rates, valid/hold). Every converted share-1 chunk must equal
-      // its output, and its flow control must track the main PISO.
-      logic                            sva_s1_valid, sva_s1_hold;
-      logic [CBD_PISO_OUTPUT_RATE-1:0] sva_s1_data;
+      // buffer width, rates for both eta, valid/hold). Every converted share-1
+      // chunk must equal its output, and its flow control must track the main
+      // PISO.
+      logic                              sva_s1_valid, sva_s1_hold;
+      logic [CBD_PISO_OUTPUT_RATE_3-1:0] sva_s1_data;
       abr_piso_multi #(
         .NUM_MODES(2),
         .PISO_BUFFER_W(REJS_PISO_BUFFER_W),
         .PISO_ACT_INPUT_RATE(CBD_PISO_INPUT_RATE),
-        .PISO_ACT_OUTPUT_RATE(CBD_PISO_OUTPUT_RATE),
+        .PISO_ACT_OUTPUT_RATE(CBD_PISO_OUTPUT_RATE_3),
         .INPUT_RATES('{CBD_PISO_INPUT_RATE, CBD_PISO_INPUT_RATE}),
-        .OUTPUT_RATES('{CBD_PISO_OUTPUT_RATE, CBD_PISO_OUTPUT_RATE})
+        .OUTPUT_RATES('{CBD_PISO_OUTPUT_RATE, CBD_PISO_OUTPUT_RATE_3})
       ) sva_piso_s1 (
         .clk(clk),
         .rst_b(rst_b),
         .zeroize(zeroize_piso | ~cbd_masked_q),
-        .mode(1'b0),
+        .mode(eta3_i),
         .valid_i(sha3_piso_dv & cbd_masked_q),
         .hold_o(sva_s1_hold),
         .data_i(sha3_state_o[1][CBD_PISO_INPUT_RATE-1:0]),
@@ -1083,8 +1160,12 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
       );
       `ABR_ASSERT(MaskedCbdPisoLockstep_A,
           cbd_masked_q |-> (sva_s1_valid == piso_dv) && (sva_s1_hold == sha3_state_hold), clk, !rst_b)
-      `ABR_ASSERT(MaskedCbdS1Equiv_A, cbd_m_in_valid |-> (piso_s1_data == sva_s1_data), clk, !rst_b)
+      `ABR_ASSERT(MaskedCbdS1Equiv_A,
+          cbd_m_in_valid |-> (eta3_i ? (piso_s1_data == sva_s1_data) :
+                                       (piso_s1_data[CBD_PISO_OUTPUT_RATE-1:0] ==
+                                        sva_s1_data[CBD_PISO_OUTPUT_RATE-1:0])), clk, !rst_b)
       `ABR_COVER(MaskedCbdS1Load_C, s1_wr, clk, !rst_b)
+      `ABR_COVER(MaskedCbdS1B2Load_C, s1_wr_b2, clk, !rst_b)
       `ABR_COVER(MaskedCbdS1MainSecondBlock_C,
           cbd_masked_q & sha3_piso_dv & ~sha3_state_hold & s1_loaded_q, clk, !rst_b)
 `endif
@@ -1096,6 +1177,7 @@ always_comb sampler_ntt_data_o = sampler_ntt_data[SRAM_LATENCY];
       `ABR_COVER(MaskedCbdLiveAbort_C, zeroize & cbd_masked_q & (|sha3_state_o[1]), clk, !rst_b)
       `ABR_COVER(MaskedCbdConvBackToBack_C, cbd_m_in_valid && $past(cbd_m_in_valid), clk, !rst_b)
       `ABR_COVER(MaskedMuLane_C, mu_lane_valid, clk, !rst_b)
+      `ABR_COVER(MaskedCbdEta3Done_C, cbd_masked_q & eta3_i & (sampler_mode_i == ABR_CBD_SAMPLER) & sampler_done, clk, !rst_b)
     end else begin : g_no_masked_cbd
       always_comb cbd_masked_q     = 1'b0;
       always_comb cbd_s1_block_q   = 1'b0;

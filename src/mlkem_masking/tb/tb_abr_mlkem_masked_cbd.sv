@@ -22,13 +22,17 @@
 //   - MSG mode:  (msg_s0[k] + msg_s1[k]) mod q == Decompress_1(b[k])
 // Modes and bubbles are randomly interleaved every cycle. Expected values
 // come from abr_mlkem_mask_tb_pkg (written from FIPS 203).
+// PAD_ETA2 = 1 (ETA = 3 only) drives eta = 2 samples b3..b0 as
+// {0, b3, b2, 0, b1, b0} with zero padding in both shares, as the sampler's
+// masked CBD bank does, and checks against SamplePolyCBD_2.
 //
 //======================================================================
 
 `timescale 1ns/1ps
 
 module tb_abr_mlkem_masked_cbd #(
-  parameter int ETA = 2
+  parameter int ETA      = 2,
+  parameter bit PAD_ETA2 = 1'b0
 );
   import abr_mlkem_mask_tb_pkg::*;
 
@@ -80,6 +84,10 @@ module tb_abr_mlkem_masked_cbd #(
   );
 
   tb_ctrl ctrl;
+
+  function automatic logic [NB-1:0] pad_eta2(input logic [3:0] v);
+    return NB'({1'b0, v[3:2], 1'b0, v[1:0]});
+  endfunction
 
   // ---------------- scoreboard ----------------
   logic [NB-1:0] exp_msg_q[$];
@@ -208,7 +216,8 @@ module tb_abr_mlkem_masked_cbd #(
     int    n_txn, n_msg_txn, n_coef_txn;
     bit    x_done;
 
-    ctrl = new($sformatf("tb_abr_mlkem_masked_cbd_eta%0d", ETA));
+    ctrl = new($sformatf("tb_abr_mlkem_masked_cbd_eta%0d%s", ETA, PAD_ETA2 ? "_pad2" : ""));
+    if (PAD_ETA2 && ETA != 3) $fatal(1, "PAD_ETA2 requires ETA = 3");
     if (ctrl.want_assert_off()) $assertoff(0, tb_abr_mlkem_masked_cbd);
     if ($value$plusargs("DUMP=%s", dump_file)) begin
       dump_fd = $fopen(dump_file, "w");
@@ -239,6 +248,7 @@ module tb_abr_mlkem_masked_cbd #(
     n_coef_txn = 0;
     while (n_txn < NTXN) begin
       logic [NB-1:0] b;
+      logic [3:0]    b2;
       @(negedge clk);
       if (cyc >= 2) rand_chk_en = 1'b1;
       for (int n = 0; n < NB; n++) rbits[n*K +: K] = K'($urandom());
@@ -246,6 +256,11 @@ module tb_abr_mlkem_masked_cbd #(
       mode_msg = $urandom_range(0, 1);
       b        = NB'($urandom());
       b_s1     = NB'($urandom());
+      b2       = 4'($urandom());
+      if (PAD_ETA2) begin
+        b    = pad_eta2(b2);
+        b_s1 = pad_eta2(4'(b_s1));
+      end
       b_s0     = b ^ b_s1;
       if (valid) begin
         n_txn++;
@@ -254,7 +269,7 @@ module tb_abr_mlkem_masked_cbd #(
           n_msg_txn++;
           n_exp_cmp += NB;
         end else begin
-          exp_coef_q.push_back(cbd_ref(8'(b), ETA));
+          exp_coef_q.push_back(PAD_ETA2 ? cbd_ref(8'(b2), 2) : cbd_ref(8'(b), ETA));
           n_coef_txn++;
           n_exp_cmp += 1;
         end
