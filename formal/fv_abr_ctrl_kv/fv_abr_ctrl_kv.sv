@@ -279,7 +279,7 @@ bind abr_ctrl fv_abr_ctrl_kv #(
     .pi_makehint_reg_wrdata_i (makehint_reg_wrdata_i),
     .pi_makehint_reg_wr_addr_i (makehint_reg_wr_addr_i),
     .po_normcheck_enable_o (normcheck_enable_o),
-    .po_normcheck_mode_o (normcheck_mode_o),
+    .po_normcheck_mode_o (normcheck_mode),
     .pi_normcheck_invalid_i (normcheck_invalid_i),
     .pi_normcheck_done_i (normcheck_done_i),
     .po_sigencode_enable_o (sigencode_enable_o),

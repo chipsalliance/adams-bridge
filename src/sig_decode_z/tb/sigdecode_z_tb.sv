@@ -67,6 +67,7 @@ sigdecode_z_top #(
     .clk(clk_tb),
     .reset_n(reset_n_tb),
     .zeroize(zeroize_tb),
+    .mldsa_l_i(4'(MLDSA_L)),
     .dest_base_addr(dest_base_addr_tb),
     .mem_a_wr_req(mem_a_wr_req_tb),
     .mem_b_wr_req(mem_b_wr_req_tb),

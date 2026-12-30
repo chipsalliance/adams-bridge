@@ -68,6 +68,7 @@ pkdecode #(
     .zeroize(zeroize_tb),
 
     .pkdecode_enable(pkdecode_enable_tb),
+    .mldsa_k_i(4'(MLDSA_K)),
     .dest_base_addr(dest_base_addr_tb),
     .API_rd_data(API_rd_data_tb),
 

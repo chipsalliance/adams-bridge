@@ -357,7 +357,6 @@ module fv_abr_ctrl_dut
   .makehint_reg_wrdata_i(makehint_reg_wrdata_i),
 
   .normcheck_enable_o(normcheck_enable_o),
-  .normcheck_mode_o(normcheck_mode_o),
   .normcheck_invalid_i(normcheck_invalid_i),
   .normcheck_done_i(normcheck_done_i),
 
@@ -416,5 +415,9 @@ module fv_abr_ctrl_dut
   .notif_intr(notif_intr),
   .debugUnlock_or_scan_mode_switch(debugUnlock_or_scan_mode_switch)
 );
+
+// abr_ctrl now drives the norm check bound; the mode is still observed for the
+// existing normcheck properties.
+assign normcheck_mode_o = abr_ctrl_inst.normcheck_mode;
 
 endmodule

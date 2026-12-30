@@ -132,9 +132,9 @@ interface abr_top_cov_if
 
     assign verify_failure = abr_top.abr_ctrl_inst.clear_verify_valid;
     assign normcheck_failure = abr_top.abr_ctrl_inst.normcheck_done_i & abr_top.abr_ctrl_inst.normcheck_invalid_i;
-    assign normcheck_mode[0] = (abr_top.abr_ctrl_inst.normcheck_mode_o == 2'b00);
-    assign normcheck_mode[1] = (abr_top.abr_ctrl_inst.normcheck_mode_o == 2'b01);
-    assign normcheck_mode[2] = (abr_top.abr_ctrl_inst.normcheck_mode_o == 2'b10);
+    assign normcheck_mode[0] = (abr_top.abr_ctrl_inst.normcheck_mode == 2'b00);
+    assign normcheck_mode[1] = (abr_top.abr_ctrl_inst.normcheck_mode == 2'b01);
+    assign normcheck_mode[2] = (abr_top.abr_ctrl_inst.normcheck_mode == 2'b10);
     assign makehint_failure = abr_top.abr_ctrl_inst.makehint_done_i & abr_top.abr_ctrl_inst.makehint_invalid_i;
     assign invalid_hint = abr_top.abr_ctrl_inst.sigdecode_h_invalid_i;
     assign external_mu_mode = abr_top.abr_ctrl_inst.external_mu_mode;

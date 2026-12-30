@@ -252,6 +252,14 @@ package abr_params_pkg;
   parameter ABR_MEM_W1_DEPTH = 512;
   parameter ABR_MEM_W1_ADDR_W = $clog2(ABR_MEM_W1_DEPTH);
   parameter ABR_MEM_W1_DATA_W = 4;
+  // omega is NOT monotonic in the security level (44:80, 65:55, 87:75), so the
+  // hint-array widths are sized to the max over the parameter sets.
+  parameter int MLDSA_OMEGA_MAX = 80;
+
+  //Size of the encoded h field of the signature, (omega + k) bytes. This is not
+  //MLDSA_OMEGA_MAX + MLDSA_K: the largest omega (80, ML-DSA-44) and the largest
+  //k (8, ML-DSA-87) never occur together. Per set: 44 -> 84, 65 -> 61, 87 -> 83.
+  parameter int MLDSA_SIG_H_BYTES_MAX = 84;
   
   parameter ABR_MEM_MAX_DEPTH = ABR_MEM_INST2_DEPTH;
   parameter ABR_MEM_ADDR_WIDTH = $clog2(ABR_MEM_MAX_DEPTH) + 3; //+ 3 bits for bank selection
