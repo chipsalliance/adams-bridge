@@ -251,7 +251,12 @@ package abr_params_pkg;
   parameter ABR_MEM_INST2_DATA_W = ABR_MEM_DATA_WIDTH;
   parameter ABR_MEM_W1_DEPTH = 512;
   parameter ABR_MEM_W1_ADDR_W = $clog2(ABR_MEM_W1_DEPTH);
+  // w1 memory holds the MakeHint boolean (z != z') for 4 coefficients per word,
+  // one bit each. It is independent of gamma2 and is 4 for every set.
   parameter ABR_MEM_W1_DATA_W = 4;
+  // Bit width of a single encoded w1 coefficient: 4 bits for m = 16
+  // (ML-DSA-65/87) and 6 bits for m = 44 (ML-DSA-44).
+  parameter MLDSA_W1_COEFF_W   = 6;
   // omega is NOT monotonic in the security level (44:80, 65:55, 87:75), so the
   // hint-array widths are sized to the max over the parameter sets.
   parameter int MLDSA_OMEGA_MAX = 80;
