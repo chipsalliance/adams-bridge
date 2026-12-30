@@ -36,11 +36,15 @@
 // Codes always lag their shares (the words are produced from the beats), so
 // shares wait in a small FIFO until the matching code group is complete.
 //
-// Two segments make up one check: u' (d = DU, mode MODE_DU) and v'
-// (d = DV, mode MODE_DV). The check owns rand_i and the lane bank from the
-// first segment start until the result has been delivered (busy_o); rand_i
-// is ignored otherwise. Every beat issued to the lanes (lane_valid_o, shares
-// zero in all other cycles) has returned (lane_valid_i) before busy_o drops.
+// Two segments make up one check: u' (d = du, k polynomials) and v'
+// (d = dv, one polynomial). The public module rank k_i selects the FIPS 203
+// parameter set (Table 2): du = 11 and dv = 5 for k = 4 (ML-KEM-1024),
+// du = 10 and dv = 4 for k = 2 or 3 (ML-KEM-512/768); a check spans
+// (k + 1) * N / LANES beats. The compress-mode codes of the four degrees are
+// parameters. The check owns rand_i and the lane bank from the first segment
+// start until the result has been delivered (busy_o); rand_i is ignored
+// otherwise. Every beat issued to the lanes (lane_valid_o, shares zero in all
+// other cycles) has returned (lane_valid_i) before busy_o drops.
 // After the result pulse, the accumulator is restarted and the FIFO zeroed,
 // so no share of the comparison stays in the module.
 //
@@ -61,11 +65,12 @@ module abr_mlkem_masked_ct_check #(
   parameter int unsigned LANES      = 4,
   parameter int unsigned SLOT_W     = 24,
   parameter int unsigned WORD_W     = 32,
-  parameter int unsigned DU         = 11,
-  parameter int unsigned DV         = 5,
-  parameter logic [1:0]  MODE_DU    = 2'h2,
-  parameter logic [1:0]  MODE_DV    = 2'h1,
-  parameter int unsigned EXP_BEATS  = 320,
+  parameter int unsigned N          = 256,
+  parameter int unsigned MODE_W     = 3,
+  parameter logic [MODE_W-1:0] MODE_DU11 = MODE_W'(2),
+  parameter logic [MODE_W-1:0] MODE_DV5  = MODE_W'(1),
+  parameter logic [MODE_W-1:0] MODE_DU10 = MODE_W'(5),
+  parameter logic [MODE_W-1:0] MODE_DV4  = MODE_W'(4),
   parameter int unsigned FIFO_DEPTH = 8,
   localparam int unsigned NT        = 2*LANES - 1,
   localparam int unsigned RAND_W    = LANES + NT
@@ -77,7 +82,8 @@ module abr_mlkem_masked_ct_check #(
   input  wire                      ct_mode_i,     // decaps ciphertext compare active
   input  wire                      cmp_enable_i,
   input  wire                      cmp_done_i,
-  input  wire  [1:0]               cmp_mode_i,
+  input  wire  [MODE_W-1:0]        cmp_mode_i,
+  input  wire  [2:0]               k_i,           // module rank (2, 3 or 4), stable while busy_o
   // shared re-encrypted coefficients
   input  wire                      share_valid_i,
   input  wire  [LANES*SLOT_W-1:0]  share0_i,
@@ -101,14 +107,21 @@ module abr_mlkem_masked_ct_check #(
   output logic                     eq_s1_o
 );
 
-  localparam int unsigned GU    = LANES*DU;
-  localparam int unsigned GV    = LANES*DV;
+  // FIPS 203 Table 2 compression degrees: (du, dv) = (11, 5) for k = 4,
+  // (10, 4) for k = 2 and 3.
+  localparam int unsigned DU_HI = 11;
+  localparam int unsigned DV_HI = 5;
+  localparam int unsigned DU_LO = 10;
+  localparam int unsigned DV_LO = 4;
+  localparam int unsigned K_MAX = 4;
+  localparam int unsigned BPP   = N / LANES;   // beats per polynomial
+  localparam int unsigned GU    = LANES*DU_HI;
   localparam int unsigned CB_W  = GU + WORD_W + 4;
   localparam int unsigned CB_PW = $clog2(CB_W + WORD_W + 1);
   localparam int unsigned FP_W  = (FIFO_DEPTH > 1) ? $clog2(FIFO_DEPTH) : 1;
   localparam int unsigned FC_W  = $clog2(FIFO_DEPTH + 1);
-  localparam int unsigned DW    = $clog2(DU + 1);
-  localparam int unsigned BC_W  = $clog2(EXP_BEATS + 2);
+  localparam int unsigned DW    = $clog2(DU_HI + 1);
+  localparam int unsigned BC_W  = $clog2((K_MAX + 1)*BPP + 2);
   localparam int unsigned IF_W  = 6;
 
   typedef enum logic [2:0] {
@@ -126,6 +139,20 @@ module abr_mlkem_masked_ct_check #(
   logic eq_start, eq_finish;
   logic eq_valid, eq_s0, eq_s1;
   logic d_is_u_q;
+
+  // ---------------- public parameter-set selection ----------------
+  logic              k_hi;
+  logic [DW-1:0]     du, dv, d_cur;
+  logic [MODE_W-1:0] mode_du, mode_dv;
+  logic [BC_W-1:0]   exp_beats;
+
+  assign k_hi      = (k_i == 3'(K_MAX));
+  assign du        = k_hi ? DW'(DU_HI) : DW'(DU_LO);
+  assign dv        = k_hi ? DW'(DV_HI) : DW'(DV_LO);
+  assign mode_du   = k_hi ? MODE_DU11 : MODE_DU10;
+  assign mode_dv   = k_hi ? MODE_DV5  : MODE_DV4;
+  assign exp_beats = BC_W'((32'(k_i) + 1) * BPP);
+  assign d_cur     = d_is_u_q ? du : dv;
 
   assign seg_start = ct_mode_i & cmp_enable_i;
   assign seg_done  = ct_mode_i & cmp_done_i;
@@ -182,7 +209,7 @@ module abr_mlkem_masked_ct_check #(
   logic             grp_ready;
   logic             code_in;
 
-  assign grp_w     = d_is_u_q ? CB_PW'(GU) : CB_PW'(GV);
+  assign grp_w     = CB_PW'(LANES) * CB_PW'(d_cur);
   assign grp_ready = (cb_cnt_q >= grp_w);
   assign pop       = grp_ready & (f_cnt_q != '0);
   assign code_in   = code_valid_i & ct_mode_i & (state_q == CT_RUN);
@@ -191,7 +218,13 @@ module abr_mlkem_masked_ct_check #(
     cb_base     = cb_q;
     cb_cnt_base = cb_cnt_q;
     if (pop) begin
-      cb_base     = d_is_u_q ? CB_W'(cb_q >> GU) : CB_W'(cb_q >> GV);
+      unique case (d_cur)
+        DW'(DU_HI): cb_base = CB_W'(cb_q >> (LANES*DU_HI));
+        DW'(DU_LO): cb_base = CB_W'(cb_q >> (LANES*DU_LO));
+        DW'(DV_HI): cb_base = CB_W'(cb_q >> (LANES*DV_HI));
+        DW'(DV_LO): cb_base = CB_W'(cb_q >> (LANES*DV_LO));
+        default:    cb_base = '0;
+      endcase
       cb_cnt_base = cb_cnt_q - grp_w;
     end
     cb_cnt_d = cb_cnt_base + (code_in ? CB_PW'(WORD_W) : '0);
@@ -214,24 +247,30 @@ module abr_mlkem_masked_ct_check #(
       end
       cb_cnt_q <= cb_cnt_d;
       if (seg_start) begin
-        d_is_u_q <= (cmp_mode_i == MODE_DU);
+        d_is_u_q <= (cmp_mode_i == mode_du);
       end
     end
   end
 
   // ---------------- per-lane interval bounds (public) ----------------
   logic [LANES-1:0][QW-1:0] lo, len;
-  logic [DW-1:0]            d_cur;
-
-  assign d_cur = d_is_u_q ? DW'(DU) : DW'(DV);
 
   for (genvar l = 0; l < LANES; l++) begin : g_bounds
-    logic [DU-1:0] code_l;
-    assign code_l = d_is_u_q ? cb_q[l*DU +: DU] : DU'(cb_q[l*DV +: DV]);
+    // Code group of lane l at the current degree (LSB-first packing), zero-extended.
+    logic [DU_HI-1:0] code_l;
+    always_comb begin
+      unique case (d_cur)
+        DW'(DU_HI): code_l = DU_HI'(cb_q[l*DU_HI +: DU_HI]);
+        DW'(DU_LO): code_l = DU_HI'(cb_q[l*DU_LO +: DU_LO]);
+        DW'(DV_HI): code_l = DU_HI'(cb_q[l*DV_HI +: DV_HI]);
+        DW'(DV_LO): code_l = DU_HI'(cb_q[l*DV_LO +: DV_LO]);
+        default:    code_l = '0;
+      endcase
+    end
     abr_mlkem_interval_bounds #(
       .Q    (Q),
       .QW   (QW),
-      .DMAX (DU)
+      .DMAX (DU_HI)
     ) u_bounds (
       .code_i (code_l),
       .d_i    (d_cur),
@@ -265,7 +304,7 @@ module abr_mlkem_masked_ct_check #(
     .start_i     (eq_start),
     .valid_i     (lane_valid_i),
     .finish_i    (eq_finish),
-    .exp_count_i (16'(EXP_BEATS)),
+    .exp_count_i (16'(exp_beats)),
     .match_s0_i  (lane_match_s0_i),
     .match_s1_i  (lane_match_s1_i),
     .z_acc_i     (rnd[0 +: LANES]),
@@ -342,10 +381,12 @@ module abr_mlkem_masked_ct_check #(
   assign eq_s1_o        = result_valid_o & eq_s1;
 
   // ---------------- checks (public signals only) ----------------
-  `ABR_ASSERT(CtSegMode_A, seg_start |-> (cmp_mode_i == MODE_DU) || (cmp_mode_i == MODE_DV), clk_i, !rst_b || zeroize_i)
-  `ABR_ASSERT(CtSegOrderU_A, seg_start && (state_q == CT_IDLE) |-> (cmp_mode_i == MODE_DU), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtRank_A, seg_start || busy_o |-> (k_i >= 3'd2) && (k_i <= 3'(K_MAX)), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtRankStable_A, busy_o && $past(busy_o) |-> $stable(k_i), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtSegMode_A, seg_start |-> (cmp_mode_i == mode_du) || (cmp_mode_i == mode_dv), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtSegOrderU_A, seg_start && (state_q == CT_IDLE) |-> (cmp_mode_i == mode_du), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtSegOrderV_A, seg_start && (state_q != CT_IDLE) |->
-    (state_q == CT_RUN) && d_is_u_q && (cmp_mode_i == MODE_DV), clk_i, !rst_b || zeroize_i)
+    (state_q == CT_RUN) && d_is_u_q && (cmp_mode_i == mode_dv), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtSegStartEmpty_A, seg_start |-> (f_cnt_q == '0) && (cb_cnt_q == '0), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtShareInRun_A, share_valid_i && ct_mode_i |-> (state_q == CT_RUN), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtCodeInRun_A, code_valid_i && ct_mode_i |-> (state_q == CT_RUN), clk_i, !rst_b || zeroize_i)
@@ -353,7 +394,7 @@ module abr_mlkem_masked_ct_check #(
   `ABR_ASSERT(CtCodeNoOverflow_A, cb_cnt_d <= CB_PW'(CB_W), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtCodeNoStarve_A, grp_ready |-> (f_cnt_q != '0), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtInflightBound_A, inflight_q <= IF_W'(QW + 5), clk_i, !rst_b || zeroize_i)
-  `ABR_ASSERT(CtBeatCount_A, eq_finish |-> (beats_q == BC_W'(EXP_BEATS)), clk_i, !rst_b || zeroize_i)
+  `ABR_ASSERT(CtBeatCount_A, eq_finish |-> (beats_q == exp_beats), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtResultKnown_A, result_valid_o |-> !$isunknown({eq_s0, eq_s1}), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtRandKnown_A, busy_o |-> !$isunknown(rand_i), clk_i, !rst_b || zeroize_i)
   `ABR_ASSERT(CtLaneResultBusy_A, lane_valid_i |-> busy_o && (inflight_q != '0), clk_i, !rst_b || zeroize_i)
@@ -379,14 +420,13 @@ module abr_mlkem_masked_ct_check #(
   function automatic logic [LANES-1:0] ref_lane_match(input logic [LANES*QW-1:0] s0,
                                                       input logic [LANES*QW-1:0] s1,
                                                       input logic [CB_W-1:0]     cb,
-                                                      input logic                is_u);
+                                                      input int unsigned         d);
     logic [LANES-1:0] ok;
-    int unsigned a, d, c, x;
-    d  = is_u ? DU : DV;
+    int unsigned a, c, x;
     for (int l = 0; l < LANES; l++) begin
       a = (32'(s0[l*QW +: QW]) + 32'(s1[l*QW +: QW])) % Q;
       c = (((a << (d + 1)) + Q) / (2*Q)) % (32'd1 << d);
-      x = is_u ? 32'(cb[l*DU +: DU]) : 32'(cb[l*DV +: DV]);
+      x = 32'((cb >> (l*d)) & ((CB_W'(1) << d) - 1'b1));
       ok[l] = (c == x);
     end
     return ok;
@@ -397,7 +437,7 @@ module abr_mlkem_masked_ct_check #(
       sva_ref_fail_q <= 1'b0;
     end else if (zeroize_i || eq_start) begin
       sva_ref_fail_q <= 1'b0;
-    end else if (pop && !(&ref_lane_match(h_s0, h_s1, cb_q, d_is_u_q))) begin
+    end else if (pop && !(&ref_lane_match(h_s0, h_s1, cb_q, 32'(d_cur)))) begin
       sva_ref_fail_q <= 1'b1;
     end
   end
@@ -420,7 +460,7 @@ module abr_mlkem_masked_ct_check #(
       sva_lane_rd_q <= '0;
     end else begin
       if (pop) begin
-        sva_lane_ref_q[sva_lane_wr_q] <= ref_lane_match(h_s0, h_s1, cb_q, d_is_u_q);
+        sva_lane_ref_q[sva_lane_wr_q] <= ref_lane_match(h_s0, h_s1, cb_q, 32'(d_cur));
         sva_lane_wr_q                 <= sva_lane_wr_q + 1'b1;
       end
       if (lane_valid_i) begin
@@ -437,6 +477,9 @@ module abr_mlkem_masked_ct_check #(
   `ABR_COVER(CtResultEq_C, result_valid_o && (eq_s0 ^ eq_s1), clk_i, !rst_b)
   `ABR_COVER(CtResultNe_C, result_valid_o && !(eq_s0 ^ eq_s1), clk_i, !rst_b)
   `ABR_COVER(CtFifoDeep_C, f_cnt_q >= FC_W'(3), clk_i, !rst_b)
+  `ABR_COVER(CtResultK2_C, result_valid_o && (k_i == 3'd2), clk_i, !rst_b)
+  `ABR_COVER(CtResultK3_C, result_valid_o && (k_i == 3'd3), clk_i, !rst_b)
+  `ABR_COVER(CtResultK4_C, result_valid_o && (k_i == 3'd4), clk_i, !rst_b)
 `endif
 
 endmodule

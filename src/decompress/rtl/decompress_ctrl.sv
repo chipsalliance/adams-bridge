@@ -15,7 +15,7 @@
 //
 // decompress_ctrl.sv
 // ---------
-// Controls memory accesses and iterates over MLKEM_K = 4 polynomials before generating done
+// Controls memory accesses and iterates over num_poly polynomials (k, or 1 for v) before generating done
 
 module decompress_ctrl
     import abr_params_pkg::*;

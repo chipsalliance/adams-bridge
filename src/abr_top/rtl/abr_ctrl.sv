@@ -159,6 +159,7 @@ module abr_ctrl
   output compress_mode_t compress_mode_o,
   output logic compress_compare_mode_o,
   output logic mlkem_ct_check_o,
+  output logic [2:0] mlkem_k_o,
   input logic mlkem_ct_result_valid_i,
   input logic mlkem_ct_eq_s0_i,
   input logic mlkem_ct_eq_s1_i,
@@ -939,6 +940,7 @@ always_comb kv_mlkem_seed_data_present = '0;
   assign api_sk_mem_raddr = api_sk_raddr - 'd32;
 
   always_comb mlkem_k_active       = 4'(mlkem_k_of(mlkem_param_set));
+  always_comb mlkem_k_o            = 3'(mlkem_k_active);
   always_comb mlkem_api_dk_rd_vld = abr_reg_hwif_out.MLKEM_DECAPS_KEY.req & ~abr_reg_hwif_out.MLKEM_DECAPS_KEY.req_is_wr & 
                                     mlkem_valid_reg & ~mlkem_dk_lock;
 
@@ -1977,8 +1979,26 @@ end
 
   always_comb normcheck_mode_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLDSA_NORMCHK)) ? abr_instr.imm[1:0] : '0;
   always_comb decompose_mode_o = abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLDSA_USEHINT);
-  always_comb compress_mode_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS)) ? abr_instr.imm[1:0] : '0;
-  always_comb compress_num_poly_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS)) ? abr_instr.imm[10:8] : '0;
+  //The instruction ROM encodes the ML-KEM-1024 rates (d_u = 11, d_v = 5) and a
+  //k of 4. For the smaller parameter sets d_u drops to 10, d_v drops to 4 and k
+  //shrinks, so the controller remaps the ROM immediate onto the active set.
+  //ML-KEM-1024 is the identity mapping, so the ROM stays untouched.
+  function automatic compress_mode_t mlkem_cmp_mode(input logic [2:0] rom_mode);
+    case (rom_mode)
+      compress11 : mlkem_cmp_mode = (mlkem_param_set != MLKEM_PARAM_1024) ? compress10 : compress11;
+      compress5  : mlkem_cmp_mode = (mlkem_param_set != MLKEM_PARAM_1024) ? compress4  : compress5;
+      default    : mlkem_cmp_mode = rom_mode;
+    endcase
+  endfunction
+
+  //A num_poly of 4 in the ROM denotes a full k-length vector; anything else
+  //(a single polynomial) is parameter set independent.
+  function automatic logic [2:0] mlkem_cmp_num_poly(input logic [2:0] rom_num_poly);
+    mlkem_cmp_num_poly = (rom_num_poly == 3'd4) ? 3'(mlkem_k_of(mlkem_param_set)) : rom_num_poly;
+  endfunction
+
+  always_comb compress_mode_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS)) ? mlkem_cmp_mode(abr_instr.imm[2:0]) : '0;
+  always_comb compress_num_poly_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS)) ? mlkem_cmp_num_poly(abr_instr.imm[10:8]) : '0;
   always_comb compress_compare_mode_o = abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_COMPRESS) & 
                                         ((abr_instr.imm[4] & mlkem_encaps_process) | (abr_instr.imm[5] & mlkem_decaps_process)); 
   // Decaps ciphertext comparison (c == c') on shared u', v': drives the masked
@@ -2125,8 +2145,8 @@ end
   end
   always_comb mlkem_msg_s1_rd_o  = msg_s1_rd[SRAM_LATENCY];
   always_comb mlkem_msg_s1_sel_o = msg_s1_sel[SRAM_LATENCY];
-  always_comb decompress_mode_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_DECOMPRESS)) ? abr_instr.imm[1:0] : '0;
-  always_comb decompress_num_poly_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_DECOMPRESS)) ? abr_instr.imm[10:8] : '0;
+  always_comb decompress_mode_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_DECOMPRESS)) ? mlkem_cmp_mode(abr_instr.imm[2:0]) : '0;
+  always_comb decompress_num_poly_o = (abr_instr.opcode.aux_en & (abr_instr.opcode.mode.aux_mode == MLKEM_DECOMPRESS)) ? mlkem_cmp_num_poly(abr_instr.imm[10:8]) : '0;
   
 //Message streaming mode
 //new input data available
