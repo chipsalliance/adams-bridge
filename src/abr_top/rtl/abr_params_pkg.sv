@@ -282,9 +282,12 @@ package abr_params_pkg;
     MLKEM_KEYGEN_DEC  = 3'b100
   } mlkem_cmd_e;
 
-  parameter [63  : 0] MLDSA_CORE_NAME        = 64'h3837412D_44534D4C; // "MLDSA-87"
+  //NAME identifies the algorithm, not a parameter set: the core implements every
+  //parameter set, so the string does not change with PARAM_SET. Names are space
+  //padded to eight bytes.
+  parameter [63  : 0] MLDSA_CORE_NAME        = 64'h20205341_2D444D4C; // "ML-DSA  "
   parameter [63  : 0] MLDSA_CORE_VERSION     = 64'h00003000_302e332e; // "3.0.0"
-  parameter [63  : 0] MLKEM_CORE_NAME        = 64'h32343130_4D2D4B45; // "KEM-1024"
+  parameter [63  : 0] MLKEM_CORE_NAME        = 64'h2020454D_2D4B4D4C; // "ML-KEM  "
   parameter [63  : 0] MLKEM_CORE_VERSION     = 64'h00003000_302e332e; // "3.0.0"
 
   // Implementation parameters
