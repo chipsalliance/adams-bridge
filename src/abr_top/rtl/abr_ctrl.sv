@@ -499,6 +499,15 @@ always_comb kv_mlkem_seed_data_present = '0;
 
   logic abr_seq_en;
   logic [ABR_PROG_ADDR_W-1 : 0] abr_prog_cntr, abr_prog_cntr_nxt;
+  mldsa_param_set_e mldsa_param_set;
+  mlkem_param_set_e mlkem_param_set;
+  mldsa_param_set_e mldsa_param_set_req, mldsa_param_set_reg;
+  mlkem_param_set_e mlkem_param_set_req, mlkem_param_set_reg;
+  logic mldsa_param_set_wr_q, mlkem_param_set_wr_q;
+  logic mldsa_param_set_fwd, mlkem_param_set_fwd;
+  logic             param_set_unsupported;
+  logic             cmd_set_rejected;
+  logic             mldsa_cmd_admit, mlkem_cmd_admit;
   abr_seq_instr_t abr_instr_o, abr_instr;
 
   logic msg_done;
@@ -702,6 +711,10 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_comb abr_reg_hwif_in.abr_ready = abr_ready;
   always_comb abr_reg_hwif_in.MLDSA_CTRL.CTRL.hwclr = |mldsa_cmd_reg;
   always_comb abr_reg_hwif_in.MLKEM_CTRL.CTRL.hwclr = |mlkem_cmd_reg;
+  //PARAM_SET is cleared alongside its command field, so it follows the same
+  //write-once-per-command model as CTRL and cannot linger into the next command.
+  always_comb abr_reg_hwif_in.MLDSA_CTRL.PARAM_SET.hwclr = |mldsa_cmd_reg;
+  always_comb abr_reg_hwif_in.MLKEM_CTRL.PARAM_SET.hwclr = |mlkem_cmd_reg;
   `ifdef CALIPTRA
     always_comb abr_reg_hwif_in.MLDSA_CTRL.PCR_SIGN.hwclr = abr_reg_hwif_out.MLDSA_CTRL.PCR_SIGN.value;
     always_comb mldsa_cmd_reg = mldsa_cmd_e'(abr_reg_hwif_out.MLDSA_CTRL.CTRL.value & {$bits(mldsa_cmd_reg){kv_mldsa_seed_ready}});
@@ -1600,8 +1613,26 @@ always_comb kv_mlkem_seed_data_present = '0;
   always_comb subcomponent_busy = !(abr_ctrl_fsm_ns inside {ABR_CTRL_IDLE, ABR_CTRL_MSG_WAIT}) |
                                   sampler_busy_i | ntt_busy;
 
+//A command is admitted only in the clock the decode in ABR_RESET sees it. A
+//CTRL write accepted in that same clock lands one clock later, after the
+//program counter has left ABR_RESET; it is dropped like any other command
+//written while busy, so it must neither move the parameter set latch nor
+//raise an error against the operation already running.
 always_comb begin
-  error_flag = skdecode_error_i | encaps_input_check_failure | decaps_input_check_failure;
+  mldsa_cmd_admit = (abr_prog_cntr == ABR_RESET) & ~error_flag_reg & (|mldsa_cmd_reg);
+  mlkem_cmd_admit = (abr_prog_cntr == ABR_RESET) & ~error_flag_reg & (|mlkem_cmd_reg);
+end
+
+always_comb begin
+  //A reserved encoding must abort the command rather than run it on the wrong
+  //datapath.
+  param_set_unsupported = (mldsa_cmd_admit & ~mldsa_param_set_supported(mldsa_param_set_req)) |
+                          (mlkem_cmd_admit & ~mlkem_param_set_supported(mlkem_param_set_req));
+  //A command rejected for its parameter set is not dispatched at all, so it
+  //cannot start the datapath for even one instruction before the error lands.
+  cmd_set_rejected = param_set_unsupported;
+  error_flag = skdecode_error_i | encaps_input_check_failure | decaps_input_check_failure |
+               param_set_unsupported;
   `ifdef CALIPTRA
   //extra error condition for caliptra
   // PCR_SIGN is only valid together with KEYGEN_SIGN over the hardware PCR digest. Any other
@@ -1673,7 +1704,7 @@ end
     unique case (abr_prog_cntr) inside
       ABR_RESET : begin 
         // Waiting for new valid command
-        unique case ({mlkem_cmd_reg,mldsa_cmd_reg}) inside
+        unique case (cmd_set_rejected ? {MLKEM_NONE,MLDSA_NONE} : {mlkem_cmd_reg,mldsa_cmd_reg}) inside
           {MLKEM_NONE,MLDSA_KEYGEN} : begin  // keygen
             abr_prog_cntr_nxt = MLDSA_KG_S;
             mldsa_keygen_process_nxt = 1;
@@ -1722,7 +1753,9 @@ end
             set_entropy = 1;
           end
           default : begin
-            abr_prog_cntr_nxt = ABR_RESET;
+            //A rejected command goes straight to ABR_ERROR, so READY drops on
+            //the same cycle it would have for a dispatched command.
+            abr_prog_cntr_nxt = cmd_set_rejected ? ABR_ERROR : ABR_RESET;
             abr_seq_en = 0;
             external_mu_mode_nxt = 0;
           end
@@ -1815,6 +1848,83 @@ end
   end
 
 //Controller abr_instr decode - drives sampler and primary ntt
+  //Active ML-DSA and ML-KEM parameter sets.
+  //The parameter set is latched when a command is issued and held for the whole
+  //operation, so software cannot change it mid-flight. Reset and zeroize both
+  //return to the category 5 sets, which is also what register encoding 2'b00
+  //decodes to, so software unaware of the field sees no change in behaviour.
+  always_comb mldsa_param_set_req = mldsa_param_set_decode(abr_reg_hwif_out.MLDSA_CTRL.PARAM_SET.value);
+  always_comb mlkem_param_set_req = mlkem_param_set_decode(abr_reg_hwif_out.MLKEM_CTRL.PARAM_SET.value);
+
+  //A software write to the CTRL register updates PARAM_SET.value on the next
+  //clock, so the write strobe is delayed one cycle to sample the written value.
+  //Writes are only accepted while the core is ready (swwe = abr_ready).
+  always_ff @(posedge clk or negedge rst_b) begin : param_set_wr_reg
+    if (!rst_b) begin
+      mldsa_param_set_wr_q <= '0;
+      mlkem_param_set_wr_q <= '0;
+    end
+    else if (zeroize) begin
+      mldsa_param_set_wr_q <= '0;
+      mlkem_param_set_wr_q <= '0;
+    end
+    else begin
+      mldsa_param_set_wr_q <= abr_reg_hwif_out.MLDSA_CTRL.PARAM_SET.swmod & abr_ready;
+      mlkem_param_set_wr_q <= abr_reg_hwif_out.MLKEM_CTRL.PARAM_SET.swmod & abr_ready;
+    end
+  end
+
+  always_ff @(posedge clk or negedge rst_b) begin : param_set_latch
+    if (!rst_b) begin
+      mldsa_param_set_reg <= MLDSA_PARAM_87;
+      mlkem_param_set_reg <= MLKEM_PARAM_1024;
+    end
+    else if (zeroize) begin
+      mldsa_param_set_reg <= MLDSA_PARAM_87;
+      mlkem_param_set_reg <= MLKEM_PARAM_1024;
+    end
+    else begin
+      //MLDSA_CTRL.PARAM_SET self-clears once a command is captured, so the value
+      //in flight at that moment is the one the operation runs with. It is also
+      //latched on a plain PARAM_SET write (no command), because the SIGNATURE
+      //aperture is not a flat array - z lives in its own RAM and h in a register,
+      //and once the smaller ML-DSA sets are enabled both bases move with the c~
+      //width. Software therefore has to be able to
+      //select the parameter set before it writes the signature it wants verified.
+      //The plain write path follows the software write strobe, not the field
+      //value, so an explicit write of 2'b00 selects category 5 again while the
+      //hardware clear after a command capture does not.
+      //The reserved encoding is never latched, on either path. A command with
+      //the reserved encoding is aborted by param_set_unsupported, which reads
+      //the request and not the latch, so the latch always holds a defined set
+      //and every derived dimension (k, l, eta, gamma, omega, tau) stays valid.
+      if (mldsa_cmd_admit & mldsa_param_set_supported(mldsa_param_set_req))
+        mldsa_param_set_reg <= mldsa_param_set_req;
+      else if (abr_ready & mldsa_param_set_wr_q &
+               mldsa_param_set_supported(mldsa_param_set_req))
+        mldsa_param_set_reg <= mldsa_param_set_req;
+
+      if (mlkem_cmd_admit & mlkem_param_set_supported(mlkem_param_set_req))
+        mlkem_param_set_reg <= mlkem_param_set_req;
+      else if (abr_ready & mlkem_param_set_wr_q &
+               mlkem_param_set_supported(mlkem_param_set_req))
+        mlkem_param_set_reg <= mlkem_param_set_req;
+    end
+  end
+
+  //The latch updates two clocks after the CTRL write, one clock after the
+  //written value is visible. An aperture access issued back to back with that
+  //write lands in between, so the accepted selection is forwarded for that
+  //clock; it is exactly the value the latch takes on the next edge.
+  always_comb begin
+    mldsa_param_set_fwd = abr_ready & ~zeroize & mldsa_param_set_wr_q &
+                          mldsa_param_set_supported(mldsa_param_set_req);
+    mlkem_param_set_fwd = abr_ready & ~zeroize & mlkem_param_set_wr_q &
+                          mlkem_param_set_supported(mlkem_param_set_req);
+    mldsa_param_set = mldsa_param_set_fwd ? mldsa_param_set_req : mldsa_param_set_reg;
+    mlkem_param_set = mlkem_param_set_fwd ? mlkem_param_set_req : mlkem_param_set_reg;
+  end
+
   always_comb begin
     sampler_mode_o = ABR_SAMPLER_NONE;
     if (abr_instr.opcode.sampler_en) begin
@@ -2600,6 +2710,65 @@ always_comb zeroize_mem_o.addr = zeroize_mem_addr;
               (abr_reg_hwif_in.MLDSA_PRIVKEY_IN.wr_ack & abr_ready & api_keymem_wr_dec)
                 |-> (api_sk_mem_waddr < (PRIVKEY_NUM_DWORDS - 32)),
               clk, !rst_b)
+
+  //--------------------------------------------------------------------------
+  //Parameter set latch. The reserved encoding can never be selected, and the
+  //set can never move underneath an operation that is already running.
+  //--------------------------------------------------------------------------
+  //Only a defined set can ever be latched. A reserved write leaves the
+  //previous value in place.
+  `ABR_ASSERT(ERR_MLDSA_PARAM_SET_UNSUPPORTED,
+              mldsa_param_set_supported(mldsa_param_set_reg), clk, !rst_b)
+  `ABR_ASSERT(ERR_MLKEM_PARAM_SET_UNSUPPORTED,
+              mlkem_param_set_supported(mlkem_param_set_reg), clk, !rst_b)
+
+  //Zeroize returns both latches to the category 5 reset default, so a fresh
+  //owner of the core never inherits the previous owner's parameter set.
+  `ABR_ASSERT(ERR_MLDSA_PARAM_SET_ZEROIZE,
+              $fell(zeroize) |-> (mldsa_param_set_reg == MLDSA_PARAM_87), clk, !rst_b)
+  `ABR_ASSERT(ERR_MLKEM_PARAM_SET_ZEROIZE,
+              $fell(zeroize) |-> (mlkem_param_set_reg == MLKEM_PARAM_1024), clk, !rst_b)
+
+  //The latch may only move on an admitted command, on an explicit
+  //aperture-select write while the core is idle, or on reset/zeroize; all of
+  //these happen in ABR_RESET. In particular it cannot change while an
+  //operation is in flight, including on a CTRL write that lands just after the
+  //command it follows was dispatched, which would corrupt every derived
+  //dimension (k, l, eta, gamma, omega, tau) mid-sequence.
+  `ABR_ASSERT(ERR_MLDSA_PARAM_SET_MOVED_IN_FLIGHT,
+              $changed(mldsa_param_set_reg) |->
+                ($past(zeroize) | $past(abr_prog_cntr == ABR_RESET)), clk, !rst_b)
+  `ABR_ASSERT(ERR_MLKEM_PARAM_SET_MOVED_IN_FLIGHT,
+              $changed(mlkem_param_set_reg) |->
+                ($past(zeroize) | $past(abr_prog_cntr == ABR_RESET)), clk, !rst_b)
+
+  //PRIVKEY_OUT and DECAPS_KEY are sized by the latched set. They unlock only at
+  //the end of a standalone keygen, where the program counter holds until
+  //zeroize, and zeroize locks them again. The core is therefore never ready
+  //while either is unlocked, so neither a command nor a plain PARAM_SET write
+  //can resize a readable key.
+  `ABR_ASSERT(ERR_MLDSA_PRIVKEY_UNLOCKED_WHILE_READY,
+              ~mldsa_privkey_lock |-> ~abr_ready, clk, !rst_b)
+  `ABR_ASSERT(ERR_MLKEM_DK_UNLOCKED_WHILE_READY,
+              ~mlkem_dk_lock |-> ~abr_ready, clk, !rst_b)
+
+  //The forwarded selection is the value the latch takes on the next edge, so
+  //the aperture layout never differs between the forwarding clock and the
+  //clocks after it.
+  `ABR_ASSERT(ERR_MLDSA_PARAM_SET_FWD_MISMATCH,
+              mldsa_param_set_fwd |=> (mldsa_param_set_reg == $past(mldsa_param_set_req)), clk, !rst_b)
+  `ABR_ASSERT(ERR_MLKEM_PARAM_SET_FWD_MISMATCH,
+              mlkem_param_set_fwd |=> (mlkem_param_set_reg == $past(mlkem_param_set_req)), clk, !rst_b)
+
+  //A command rejected for its parameter set never leaves ABR_RESET for the
+  //sequence; it goes to ABR_ERROR (or zeroize) without issuing an instruction.
+  `ABR_ASSERT(ERR_REJECTED_CMD_DISPATCHED,
+              (cmd_set_rejected & (abr_prog_cntr == ABR_RESET)) |=>
+                (abr_prog_cntr inside {ABR_ERROR, ABR_ZEROIZE}), clk, !rst_b)
+  //Nor does it issue an instruction on entering ABR_ERROR.
+  `ABR_ASSERT(ERR_REJECTED_CMD_ISSUED,
+              (cmd_set_rejected & (abr_prog_cntr == ABR_RESET) & ~zeroize) |=>
+                (abr_instr.opcode == ABR_UOP_NOP), clk, !rst_b)
 
 `ifdef CALIPTRA
   `ABR_ASSERT_STABLE(ERR_ABR_MLDSA_SEED_RD_CTRL_NOT_STABLE, kv_mldsa_seed_read_ctrl_reg, clk, (!rst_b || (abr_prog_cntr == ABR_RESET)) )

@@ -68,7 +68,8 @@ The ML-DSA-87 architecture inputs and outputs are described in the fol
 
 | Bits     | Identifier  | Access | Reset | Decoded | Name |
 | :------- | :---------- | :----- | :---- | :------ | :--- |
-| \[31:7\] | \-          | \-     | \-    |         | \-   |
+| \[31:9\] | \-          | \-     | \-    |         | \-   |
+| \[8:7\]  | PARAM_SET   | w      | 0x0   |         | \-   |
 | \[6\]    | STREAM_MSG  | w      | 0x0   |         | \-   |
 | \[5\]    | EXTERNAL_MU | w      | 0x0   |         | \-   |
 | \[4\]    | PCR_SIGN    | w      | 0x0   |         | \-   |
@@ -129,6 +130,12 @@ MSG_STROBE only needs to be programmed before the stream of full dwords, and bef
 Valid values of MSG_STROBE include 4'b1111, 4'b0111, 4'b0011, 4'b0001, and 4'b0000.
 Note that MSG_STROBE resets to 4'b1111 but is cleared to 4'b0000 by ZEROIZE, so it must always be reprogrammed to 4'b1111 before streaming a message following a zeroize.
 
+### PARAM_SET
+
+Selects the ML-DSA parameter set (FIPS 204 Table 1): `00` selects ML-DSA-87 (the reset default), `01` ML-DSA-44, `10` ML-DSA-65, and `11` is reserved. A command runs at the PARAM_SET value written in the same register write. A write with CTRL = 0 while the core is ready selects the set for the key and signature registers without starting an operation, so software writes it before loading those registers. Zeroize and reset return the selection to ML-DSA-87. See [Parameter set selection](AdamsBridgeHardwareSpecification.md#parameter-set-selection) for the full policy.
+
+This revision implements ML-DSA-87 only. A command issued with any other encoding sets the ERROR status bit and does not run; a write of such an encoding without a command is ignored.
+
 ## status 
 
 ​The read-only status register consists of the following flags: 
@@ -160,6 +167,7 @@ After a completed operation, READY remains de-asserted (with VALID asserted) unt
 
 ​Indicates if the process could not complete due to an error.
 For ML-DSA this status bit indicates an error while decoding the secret key.
+It is also set when a command is issued with a PARAM_SET encoding that is reserved or not implemented.
 In Caliptra it could also indicate that pcr signing mode was enabled with a command other than Keygen+Signing, or with EXTERNAL_MU or STREAM_MSG set.
 
 ### VERIFY_PASS

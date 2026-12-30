@@ -26,13 +26,191 @@
 package abr_params_pkg;
 
   //----------------------------------------------------------------
+  // Parameter sets
+  //
+  // The active set is selected at runtime via the PARAM_SET register field.
+  // A set that is not implemented yet is rejected, see *_param_set_supported.
+  //----------------------------------------------------------------
+  //Runtime parameter set encodings. RSVD must be rejected by abr_ctrl.
+  typedef enum logic [1:0] {
+    MLDSA_PARAM_44   = 2'b00,
+    MLDSA_PARAM_65   = 2'b01,
+    MLDSA_PARAM_87   = 2'b10,
+    MLDSA_PARAM_RSVD = 2'b11
+  } mldsa_param_set_e;
+
+  typedef enum logic [1:0] {
+    MLKEM_PARAM_512  = 2'b00,
+    MLKEM_PARAM_768  = 2'b01,
+    MLKEM_PARAM_1024 = 2'b10,
+    MLKEM_PARAM_RSVD = 2'b11
+  } mlkem_param_set_e;
+
+  //Decode of the ABR_CTRL.PARAM_SET register field. The register encoding is
+  //deliberately NOT the internal enum encoding: register 2'b00 must select the
+  //category 5 set so that software unaware of the field, and the reset value,
+  //both keep the pre-existing behaviour.
+  function automatic mldsa_param_set_e mldsa_param_set_decode(input logic [1:0] reg_val);
+    case (reg_val)
+      2'b00  : mldsa_param_set_decode = MLDSA_PARAM_87;   //reset default
+      2'b01  : mldsa_param_set_decode = MLDSA_PARAM_44;
+      2'b10  : mldsa_param_set_decode = MLDSA_PARAM_65;
+      default: mldsa_param_set_decode = MLDSA_PARAM_RSVD;
+    endcase
+  endfunction
+
+  function automatic mlkem_param_set_e mlkem_param_set_decode(input logic [1:0] reg_val);
+    case (reg_val)
+      2'b00  : mlkem_param_set_decode = MLKEM_PARAM_1024; //reset default
+      2'b01  : mlkem_param_set_decode = MLKEM_PARAM_512;
+      2'b10  : mlkem_param_set_decode = MLKEM_PARAM_768;
+      default: mlkem_param_set_decode = MLKEM_PARAM_RSVD;
+    endcase
+  endfunction
+
+  //Only the category 5 sets are implemented so far. Every other encoding,
+  //including the reserved one, is rejected. Admitting another set also needs
+  //its key, signature and ciphertext aperture layout, the per-set datapath
+  //selects (k, l, eta, compression and coding widths) and KATs for that set.
+  function automatic bit mldsa_param_set_supported(input mldsa_param_set_e s);
+    mldsa_param_set_supported = (s == MLDSA_PARAM_87);
+  endfunction
+
+  function automatic bit mlkem_param_set_supported(input mlkem_param_set_e s);
+    mlkem_param_set_supported = (s == MLKEM_PARAM_1024);
+  endfunction
+
+  //gamma2 = (q-1)/GAMMA2_DIV. FIPS 204 Table 1: 32 for ML-DSA-65/87, 88 for ML-DSA-44.
+  parameter int MLDSA_GAMMA2_DIV_32 = 32;
+  parameter int MLDSA_GAMMA2_DIV_88 = 88;
+
+  //Per-set dimensions (FIPS 204 Table 1 / FIPS 203 Table 2)
+  function automatic int mldsa_k_of(mldsa_param_set_e s);
+    case (s)
+      MLDSA_PARAM_44: mldsa_k_of = 4;
+      MLDSA_PARAM_65: mldsa_k_of = 6;
+      default       : mldsa_k_of = 8;
+    endcase
+  endfunction
+
+  function automatic int mldsa_l_of(mldsa_param_set_e s);
+    case (s)
+      MLDSA_PARAM_44: mldsa_l_of = 4;
+      MLDSA_PARAM_65: mldsa_l_of = 5;
+      default       : mldsa_l_of = 7;
+    endcase
+  endfunction
+
+  function automatic int mldsa_eta_of(mldsa_param_set_e s);
+    //ML-DSA-65 is the only set with eta = 4
+    mldsa_eta_of = (s == MLDSA_PARAM_65) ? 4 : 2;
+  endfunction
+
+  function automatic int mldsa_tau_of(mldsa_param_set_e s);
+    case (s)
+      MLDSA_PARAM_44: mldsa_tau_of = 39;
+      MLDSA_PARAM_65: mldsa_tau_of = 49;
+      default       : mldsa_tau_of = 60;
+    endcase
+  endfunction
+
+  function automatic int mldsa_omega_of(mldsa_param_set_e s);
+    case (s)
+      MLDSA_PARAM_44: mldsa_omega_of = 80;
+      MLDSA_PARAM_65: mldsa_omega_of = 55;
+      default       : mldsa_omega_of = 75;
+    endcase
+  endfunction
+
+  //lambda in bits; c~ occupies 2*lambda bits = lambda/4 bytes
+  function automatic int mldsa_lambda_of(mldsa_param_set_e s);
+    case (s)
+      MLDSA_PARAM_44: mldsa_lambda_of = 128;
+      MLDSA_PARAM_65: mldsa_lambda_of = 192;
+      default       : mldsa_lambda_of = 256;
+    endcase
+  endfunction
+
+  //c~ is 2*lambda bits = lambda/4 bytes: 32 / 48 / 64 for -44 / -65 / -87.
+  //Category 5 returns 64, which is the width the c~ register is instantiated at,
+  //so every expression derived from this collapses to the previous constant there.
+  function automatic int mldsa_ctilde_bytes_of(mldsa_param_set_e s);
+    mldsa_ctilde_bytes_of = mldsa_lambda_of(s) / 4;
+  endfunction
+
+  //log2(gamma1): 17 for ML-DSA-44, 19 otherwise
+  function automatic int mldsa_gamma1_w_of(mldsa_param_set_e s);
+    mldsa_gamma1_w_of = (s == MLDSA_PARAM_44) ? 17 : 19;
+  endfunction
+
+  //z is packed at 1+log2(gamma1) bits per coefficient, 256 coefficients per
+  //polynomial, l polynomials: 8*l*(1+gamma1_w) dwords = 576 / 800 / 1120
+  function automatic int mldsa_sig_z_dwords_of(mldsa_param_set_e s);
+    mldsa_sig_z_dwords_of = 8 * mldsa_l_of(s) * (1 + mldsa_gamma1_w_of(s));
+  endfunction
+
+  //gamma2 divisor: (q-1)/88 for ML-DSA-44, (q-1)/32 otherwise
+  function automatic int mldsa_gamma2_div_of(mldsa_param_set_e s);
+    mldsa_gamma2_div_of = (s == MLDSA_PARAM_44) ? MLDSA_GAMMA2_DIV_88
+                                                : MLDSA_GAMMA2_DIV_32;
+  endfunction
+
+  //beta = tau * eta (FIPS 204 Table 1)
+  function automatic int mldsa_beta_of(mldsa_param_set_e s);
+    case (s)
+      MLDSA_PARAM_44 : mldsa_beta_of = 78;
+      MLDSA_PARAM_65 : mldsa_beta_of = 196;
+      default        : mldsa_beta_of = 120;
+    endcase
+  endfunction
+
+  function automatic int mlkem_k_of(mlkem_param_set_e s);
+    case (s)
+      MLKEM_PARAM_512 : mlkem_k_of = 2;
+      MLKEM_PARAM_768 : mlkem_k_of = 3;
+      default         : mlkem_k_of = 4;
+    endcase
+  endfunction
+
+  //eta1: 3 for ML-KEM-512, 2 otherwise. eta2 is always 2.
+  function automatic int mlkem_eta1_of(mlkem_param_set_e s);
+    mlkem_eta1_of = (s == MLKEM_PARAM_512) ? 3 : 2;
+  endfunction
+
+  function automatic int mlkem_du_of(mlkem_param_set_e s);
+    mlkem_du_of = (s == MLKEM_PARAM_1024) ? 11 : 10;
+  endfunction
+
+  function automatic int mlkem_dv_of(mlkem_param_set_e s);
+    mlkem_dv_of = (s == MLKEM_PARAM_1024) ? 5 : 4;
+  endfunction
+
+  //----------------------------------------------------------------
   // Internal constant and parameter definitions.
   //----------------------------------------------------------------
   parameter MLDSA_Q = 23'd8380417;
   parameter MLDSA_Q_WIDTH = $clog2(MLDSA_Q) + 1; //24
   parameter REG_SIZE = 24;
   parameter MLDSA_N = 256;
-  parameter MLDSA_GAMMA2 = (MLDSA_Q-1)/32;
+  parameter MLDSA_GAMMA2 = (MLDSA_Q-1)/MLDSA_GAMMA2_DIV_32;
+  //gamma2 takes two values across the parameter sets.
+  parameter MLDSA_GAMMA2_32 = (MLDSA_Q-1)/MLDSA_GAMMA2_DIV_32;
+  parameter MLDSA_GAMMA2_88 = (MLDSA_Q-1)/MLDSA_GAMMA2_DIV_88;
+
+  function automatic int mldsa_gamma1_of(mldsa_param_set_e s);
+    mldsa_gamma1_of = 1 << mldsa_gamma1_w_of(s);
+  endfunction
+
+  function automatic int mldsa_gamma2_of(mldsa_param_set_e s);
+    mldsa_gamma2_of = (s == MLDSA_PARAM_44) ? MLDSA_GAMMA2_88 : MLDSA_GAMMA2_32;
+  endfunction
+
+  //Number of HighBits buckets m = (q-1)/(2*gamma2) = GAMMA2_DIV/2. A w1
+  //coefficient lies in [0, m-1] and UseHint is modulo m (FIPS 204 Alg. 40).
+  parameter int MLDSA_W1_MOD_32 = MLDSA_GAMMA2_DIV_32/2; //16
+  parameter int MLDSA_W1_MOD_88 = MLDSA_GAMMA2_DIV_88/2; //44
+  //Storage is sized for the largest parameter set; a lower set is a strict
+  //prefix of it and costs no extra memory.
   parameter MLDSA_K = 8;
   parameter MLDSA_D = 13;
   parameter MLDSA_ETA = 2;
