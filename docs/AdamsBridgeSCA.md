@@ -195,7 +195,7 @@ Although fresh secret randomness is used for each encapsulation, single-trace an
 
 #### Decapsulation Usage Model
 
-The ML-KEM side-channel countermeasures assume the ephemeral decapsulation-key usage model defined in [AdamsBridge_MLKEM.md — Usage Model Restriction: Decapsulation Key Reuse](./AdamsBridge_MLKEM.md#usage-model-restriction-decapsulation-key-reuse).
+The ML-KEM side-channel countermeasures assume the ephemeral decapsulation-key usage model defined in [AdamsBridge_MLKEM.md — Usage Model Restriction: Decapsulation Key Reuse](./AdamsBridge_MLKEM.md#usage-model-restriction-decapsulation-key-reuse). This also applies with the [ML-KEM decapsulation masking](#ml-kem-decapsulation-masking) enabled: first-order masking of the re-encryption check raises the cost of multi-query attacks but does not remove them.
 
 Multi-query chosen-ciphertext side-channel attacks requiring repeated decapsulation operations under the same decapsulation key are outside the scope of this threat model.
 
@@ -219,8 +219,10 @@ The primary sensitive computations include:
 - Polynomial transformations, additions, and subtractions involving sensitive values.
 - Recovery of the secret message.
 - Derivation of the shared secret and encryption randomness.
+- Re-encryption of the recovered message and comparison of the result with the received ciphertext.
+- Selection between the derived shared secret and the implicit-rejection key.
 
-Masking countermeasures are used to protect sensitive polynomial computations during decapsulation.
+Masking countermeasures are used to protect sensitive polynomial computations during decapsulation. With `MASKING_EN = 1`, the decryption and re-encryption steps that process the recovered message are also masked; see [ML-KEM Decapsulation Masking](#ml-kem-decapsulation-masking).
 
 The decapsulation-key usage model limits attack scenarios involving repeated observations under the same secret key. However, sensitive computations must also be protected against non-profiled attacks that do not require repeated decapsulation operations.
 
@@ -257,6 +259,26 @@ Masking countermeasures are used to protect sensitive computations within the Ke
 
 The protection requirements also include sensitive data absorption, state initialization, and output processing. Masking the Keccak permutation alone does not guarantee the protection of sensitive values outside the masked computation.
 
+### ML-KEM Decapsulation Masking
+
+ML-KEM decapsulation decrypts the ciphertext, re-encrypts the recovered message `m'`, and compares the result with the received ciphertext (FIPS 203, Algorithm 18). The recovered message, the re-encryption randomness and the comparison result depend on the decapsulation key. Chosen-ciphertext side-channel attacks, such as plaintext-checking and decryption-failure oracles, target these values.
+
+With `MASKING_EN = 1`, these values are kept in two shares by first-order masking gadgets (see [`src/mlkem_masking`](../src/mlkem_masking/README.md)):
+
+- **Message decoding.** `m' = ByteEncode_1(Compress_1(w))` is computed from the arithmetic shares of `w` by masked interval comparisons and produces Boolean shares of `m'`.
+- **Hashing.** The masked Keccak absorbs the shares of `m'` to compute `G`, and its outputs `K'` and `r` stay in shares. `J(z || c)` is also computed by the masked Keccak, so the implicit-rejection key `K̄` stays in shares.
+- **Re-encryption sampling.** The masked Keccak expands the shares of `r`. Masked Boolean-to-arithmetic conversions perform CBD sampling and `Decompress_1(m')`, so the re-encryption polynomials enter the masked polynomial datapath as arithmetic shares.
+- **Ciphertext comparison.** Masked interval comparisons check the re-encrypted ciphertext against the received ciphertext. The results are accumulated over every coefficient without early exit, and the comparison result stays in shares.
+- **Key selection.** A masked selection chooses between `K'` and `K̄`. Only the selected key is recombined, at the output.
+- **Mask randomness.** The gadgets register their share outputs and draw fresh randomness every cycle from a Trivium-based mask PRNG, seeded at the start of each operation.
+
+The protection has the following limits:
+
+- With `SHA3_MASKING_EN = 0`, the shares of `m'` are recombined at the input of `G`, so `G`, the re-encryption PRF and `J(z || c)` process unmasked data. Decapsulation as a whole is then not first-order protected.
+- The decapsulation key is stored in memory unmasked, also when KEYGEN_DECAPS regenerates it from seeds. It is split into shares only when it enters the masked polynomial datapath or the masked Keccak.
+- The masking is first order and relies on synthesis preserving the gadget structure; see [Synthesis Requirements](./AdamsBridgeIntegrationSpecification.md#synthesis-requirements).
+- The decapsulation-key usage model still applies; see [Decapsulation Usage Model](#decapsulation-usage-model).
+
 ### Shuffling Countermeasures
 
 Version 3.0 retains shuffling as a complementary side-channel countermeasure alongside architectural-level masking.
@@ -287,6 +309,10 @@ The generation, distribution, and consumption of masking randomness must be cons
 | PWM | Masking | Protect polynomial products involving secret or private values. |
 | PWA | Masking | Protect polynomial additions involving secret or private values. |
 | Keccak Permutation | Masking | Protect sensitive internal state and permutation computations. |
+| ML-KEM message decoding (`Compress_1`) | Masking | Protect the recovered message during decryption. |
+| ML-KEM CBD sampling and `Decompress_1` in re-encryption | Masking | Protect the polynomials derived from the recovered message and the re-encryption randomness. |
+| ML-KEM ciphertext comparison | Masking | Protect the re-encryption check and its result. |
+| ML-KEM key selection | Masking | Protect the choice between the derived shared secret and the implicit-rejection key. |
 
 **Note**: *The protection of individual hardware operations does not guarantee the side-channel security of the complete cryptographic operation. Sensitive data transfers, memory accesses, transitions between protected operations, and the handling of masked shares must also be considered.*
 
@@ -628,6 +654,8 @@ These results demonstrate significant improvements in first-order side-channel p
 
 - **Experimental conditions:** The presented results correspond to the evaluated FPGA implementation, measurement setup, fixed-versus-random input configurations, and trace counts.
 
+- **ML-KEM decapsulation masking:** The presented results do not cover the masked message decoding, re-encryption sampling, ciphertext comparison, and key selection described in [ML-KEM Decapsulation Masking](#ml-kem-decapsulation-masking).
+
 - **Security guarantees:** The TVLA results provide experimental evidence of the effectiveness of the implemented masking countermeasures under the evaluated conditions. Formal security guarantees are discussed in the Formal Validation section.
 
 ## Formal Validation
@@ -635,6 +663,8 @@ These results demonstrate significant improvements in first-order side-channel p
 Masking countermeasures can be formally verified using appropriate simulation and probing models. Boolean domain-oriented masking (DOM) AND gates or arithmetic DOM multiplier gadgets are constructed as building blocks for implementing masking countermeasures.
 
 DOM serves as a lower bound for Ishai–Sahai–Wagner (ISW)-based multiplication gadgets, although it does not provide composability guarantees. Consequently, our implementation is not formally proven to be secure under the robust probing model.
+
+The ML-KEM decapsulation masking gadgets are checked with register-level probing models: every gadget with glitch-extended probes, and selected gadgets also with transition-extended probes. These checks model the RTL structure with uniform randomness and do not analyze a synthesized netlist; see [Verification](../src/mlkem_masking/README.md#verification).
 
 ## Changes in Version 3.0
 

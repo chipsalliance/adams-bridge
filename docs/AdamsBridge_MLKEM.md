@@ -360,7 +360,7 @@ return shared_key;
 ​ 
 # Usage Model Restriction: Decapsulation Key Reuse
 
-Adams Bridge ML-KEM is designed and validated for an **ephemeral decapsulation-key usage model**. The integrator (firmware or the protocol layer above it) is responsible for enforcing this model. The hardware does not enforce it.
+Adams Bridge ML-KEM is designed and validated for an **ephemeral decapsulation-key usage model**. The integrator (firmware or the protocol layer above it) is responsible for enforcing this model. The hardware does not enforce it. The model applies whether or not decapsulation masking is enabled (see [Masked Decapsulation](#masked-decapsulation)).
 
 ## Requirements
 
@@ -379,7 +379,20 @@ The Fujisaki–Okamoto (FO) transform used by ML-KEM decapsulation decrypts the 
 
 Chosen-ciphertext side-channel attacks against this step (plaintext-checking and decryption-failure oracles) need many decapsulations under the **same** decapsulation key. Each query learns a small amount of information about the long-term K-PKE secret, and the secret is recovered once enough queries are combined. With the ephemeral usage model above, these attacks cannot collect the queries they need.
 
-The Adams Bridge side-channel countermeasures (see [AdamsBridgeSCA.md](./AdamsBridgeSCA.md)) assume this usage model. **They do not claim resistance against multi-query chosen-ciphertext side-channel attacks that require reusing a decapsulation key.**
+Masking this step raises the cost of such attacks but does not remove them (see [Masked Decapsulation](#masked-decapsulation)). The Adams Bridge side-channel countermeasures (see [AdamsBridgeSCA.md](./AdamsBridgeSCA.md)) therefore assume this usage model. **They do not claim resistance against multi-query chosen-ciphertext side-channel attacks that require reusing a decapsulation key.**
+
+## Masked Decapsulation
+
+With `MASKING_EN = 1` and `SHA3_MASKING_EN = 1` (the default), Adams Bridge keeps the values of this check that depend on the recovered message in two shares: the message decode, the hashes `G` and `J(z || c)`, the CBD sampling and message encoding in re-encryption, the ciphertext comparison, and the selection between the shared key and K̄. The shares are recombined only when the selected shared key is written to the output. See [ML-KEM Decapsulation Masking](./AdamsBridgeSCA.md#ml-kem-decapsulation-masking) in the SCA specification.
+
+This masking does not, by itself, make reuse of a decapsulation key safe against these attacks:
+
+- It is a first-order countermeasure. Higher-order attacks, which combine several leakage points of one decapsulation, are not addressed.
+- The decapsulation key is stored in memory unmasked, also when KEYGEN_DECAPS regenerates it from seeds. It is split into shares only when it enters the masked polynomial datapath or the masked Keccak.
+- The masks are only as unpredictable as the entropy that firmware writes to `ABR_ENTROPY` (see [Masking Seed Chain](./AdamsBridgeIntegrationSpecification.md#masking-seed-chain)).
+- The side-channel evaluation in [AdamsBridgeSCA.md](./AdamsBridgeSCA.md) does not yet cover the masked decapsulation steps.
+
+The requirements above therefore apply unchanged with masking enabled.
 
 ## Hardware Behavior
 
@@ -415,6 +428,7 @@ Compared with `MASKING_EN = 0` (both with `SHA3_MASKING_EN = 1`), arithmetic mas
 
 - Latency is measured in RTL simulation with `SRAM_LATENCY = 1`, from the rising to the falling edge of the core busy indication, and excludes register input loading and output readback. The "Unprotected" configuration uses `MASKING_EN = 0` and `SHA3_MASKING_EN = 0`.
 - Time and performance columns are computed from the v3.0 latency. The v2.0 columns are the Rev 2p0 published results, kept for comparison.
+- The "Protected" v3.0 latency includes the ML-KEM decapsulation masking added after the Rev 3p0 release. Rev 3p0 measured 7,441 (key generation), 8,815 (encapsulation) and 11,986 (decapsulation) cycles.
 - CNSA 2.0 only allows the highest security level (Level-5) for PQC which is ML-KEM-1024, and **Adams Bridge only supports ML-KEM-1024 parameter set.**
 - For total Adams Bridge area results, see the Area Results section in [AdamsBridgeHardwareSpecification.md](AdamsBridgeHardwareSpecification.md).
 - The design is converging today at 600MHz at low, med & high voltage corners. (We have noticed the design converging to 1 GHz on a latest process node.)
