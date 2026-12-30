@@ -20,8 +20,14 @@
 // The output coefficients are packed into 24-bit format.
 // The design supports dual memory writes per cycle, processing 8 values per cycle for s1 and s2 encoding. 
 // The module operates under the control of a single enable pulse, triggering the encoding process for all polynomials. 
-// Upon completion, control is transferred back to the host. If any invalid input is detected, the module raises 
-// an error flag, halting the operation. Error handling and notifications are left to the host's implementation. 
+// skencode_done marks the end of read issuance, after which control is transferred back to the host.
+// An invalid input coefficient raises the internal error_flag when its read data returns, which returns
+// both state machines to idle. Read data still in flight can still be written inside the sk window, and at
+// eta = 2 it can leave the write sequence waiting for zeroize. The data of the last read pairs returns after
+// done has been decided, so done is still reported for an invalid coefficient in one of them: the last two
+// pairs at a one-cycle read latency, and one more pair per additional cycle. The samplers never produce an
+// invalid coefficient (SKENCODE_ERROR_FLAG), and error handling and notifications are left to the host's
+// implementation.
 // 8 instances of the s1s2 encoder can operate simultaneously, each handling 24 bits of data per cycle.
 //
 //======================================================================
@@ -44,6 +50,12 @@ module skencode
         input wire zeroize,
         
         input wire skencode_enable,
+        //Number of polynomials in the active ML-DSA parameter set. MLDSA_K and
+        //MLDSA_L above stay at the maximum and only size the storage.
+        input wire [3:0] mldsa_k_i,
+        input wire [3:0] mldsa_l_i,
+        //eta of the active parameter set: 2 (3-bit packing) or 4 (4-bit packing).
+        input wire [3:0] mldsa_eta_i,
         input wire [MEM_ADDR_WIDTH-1:0] dest_base_addr,
         input wire [MEM_ADDR_WIDTH-1:0] src_base_addr,
         input wire  [3:0][REG_SIZE-1:0] mem_a_rd_data,
@@ -60,8 +72,15 @@ module skencode
 
     `include "abr_prim_assert.sv"
 
-    localparam THE_LAST_ADDR = ((MLDSA_K * MLDSA_N)/4)+((MLDSA_L * MLDSA_N)/4)-1;
-    localparam THE_LAST_API = ((MLDSA_K +MLDSA_L)*MLDSA_N*3)/32;
+    localparam COEFF_DEPTH = MLDSA_N/4; //dwords occupied by one polynomial
+
+    //s1 and s2 are stored back to back at their category-5 offsets, so a
+    //narrower set leaves a gap of (MLDSA_L - l) polynomials between the last
+    //active s1 row and s2 row 0. The read stream skips that gap.
+    logic [31:0] s1_dwords, s1_pad_dwords;
+    logic [31:0] the_last_addr, the_last_api;
+    logic [31:0] mem_rd_offset;
+
 
     // State Machine States
     localparam  SKENC_IDLE                    = 3'b000,
@@ -75,7 +94,10 @@ module skencode
     
     logic [2:0] main_state, next_main_state, write_state, next_write_state;
     logic error_flag;
-    logic [7:0][2:0] encoded_coeffs;
+    logic eta4;
+    logic [7:0][3:0] encoded_coeffs;
+    logic [31:0] enc_string32;
+    logic [31:0] eta4_wr_data;
     logic [7:0] encoding_error;
     logic [23:0] one_encoding_string;
     logic [95:0] buffer;
@@ -83,7 +105,21 @@ module skencode
     logic [31:0] num_mem_operands, num_api_operands;   // encoded each four coeff will increment these by one
     logic [MEM_ADDR_WIDTH-1:0] locked_dest_addr, locked_src_addr; // this ensures that addresses are captured when the block is enabled
 
-    assign one_encoding_string = {encoded_coeffs[7],encoded_coeffs[6],encoded_coeffs[5],encoded_coeffs[4],
+    always_comb s1_dwords     = 32'(mldsa_l_i) * COEFF_DEPTH;
+    always_comb s1_pad_dwords = (32'(MLDSA_L) - 32'(mldsa_l_i)) * COEFF_DEPTH;
+    always_comb the_last_addr = ((32'(mldsa_k_i) + 32'(mldsa_l_i)) * COEFF_DEPTH) - 32'd1;
+    always_comb the_last_api  = ((32'(mldsa_k_i) + 32'(mldsa_l_i)) * MLDSA_N * (eta4 ? 32'd4 : 32'd3)) / 32;
+    always_comb mem_rd_offset = (num_mem_operands < s1_dwords) ? num_mem_operands
+                                                               : num_mem_operands + s1_pad_dwords;
+
+    always_comb eta4 = (mldsa_eta_i == 4'd4);
+
+    //eta = 2 packs 3 bits per coefficient, so eight coefficients form 24 bits
+    //and four such groups fill three dwords. eta = 4 packs 4 bits, so eight
+    //coefficients are exactly one dword and no accumulation is needed.
+    assign one_encoding_string = {encoded_coeffs[7][2:0],encoded_coeffs[6][2:0],encoded_coeffs[5][2:0],encoded_coeffs[4][2:0],
+                                    encoded_coeffs[3][2:0],encoded_coeffs[2][2:0],encoded_coeffs[1][2:0],encoded_coeffs[0][2:0]};
+    assign enc_string32        = {encoded_coeffs[7],encoded_coeffs[6],encoded_coeffs[5],encoded_coeffs[4],
                                     encoded_coeffs[3],encoded_coeffs[2],encoded_coeffs[1],encoded_coeffs[0]};
     
     
@@ -120,7 +156,7 @@ module skencode
                     next_main_state = SKENC_IDLE;
             end
             SKENC_READ: begin
-                if (num_mem_operands == THE_LAST_ADDR-1) begin
+                if (num_mem_operands == the_last_addr-32'd1) begin
                     next_main_state = SKENC_DONE;
                 end
             end
@@ -150,7 +186,7 @@ module skencode
                     next_write_state    = SKENC_STALL;
             end
             SKENC_STALL: begin
-                if (num_api_operands == THE_LAST_API) begin
+                if (num_api_operands == the_last_api) begin
                     next_write_state = SKENC_GET_LAST;
                 end
                 else begin
@@ -167,6 +203,10 @@ module skencode
                 next_write_state    = SKENC_IDLE;
             end
         endcase
+        //eta = 4 writes one dword per input beat on its own path, so the
+        //buffered eta = 2 write sequence must stay idle.
+        if (eta4)
+            next_write_state = SKENC_IDLE;
     end
 
     // Write request generation
@@ -175,11 +215,33 @@ module skencode
             keymem_a_wr_req     <= '{rd_wr_en: RW_IDLE, addr: '0};
             num_api_operands    <= '0;
             consumer_selector   <= '0;
+            eta4_wr_data        <= '0;
         end
         else if (zeroize) begin
             keymem_a_wr_req <= '{rd_wr_en: RW_IDLE, addr: '0};
             num_api_operands    <= '0;
             consumer_selector   <= '0;
+            eta4_wr_data        <= '0;
+        end
+        else if (eta4) begin
+            //One input beat produces exactly one dword, so the buffer and the
+            //producer/consumer handshake are bypassed entirely.
+            consumer_selector   <= '0;
+            eta4_wr_data        <= enc_string32;
+
+            if (skencode_enable) begin
+                num_api_operands    <= '0;
+            end
+            else if (mem_rd_data_valid) begin
+                num_api_operands    <= num_api_operands +'h1;
+            end
+
+            if (mem_rd_data_valid) begin
+                keymem_a_wr_req <= '{rd_wr_en: RW_WRITE, addr: locked_dest_addr + num_api_operands};
+            end
+            else begin
+                keymem_a_wr_req <= '{rd_wr_en: RW_IDLE, addr: '0};
+            end
         end
         else begin
             if (write_state == SKENC_WRITE)
@@ -240,8 +302,8 @@ module skencode
                 producer_selector   <= '0;
 
             if (main_state == SKENC_READ) begin
-                mem_a_rd_req        <= '{rd_wr_en: RW_READ, addr: locked_src_addr + num_mem_operands};
-                mem_b_rd_req        <= '{rd_wr_en: RW_READ, addr: locked_src_addr + num_mem_operands + 1};
+                mem_a_rd_req        <= '{rd_wr_en: RW_READ, addr: locked_src_addr + MEM_ADDR_WIDTH'(mem_rd_offset)};
+                mem_b_rd_req        <= '{rd_wr_en: RW_READ, addr: locked_src_addr + MEM_ADDR_WIDTH'(mem_rd_offset) + 1};
                 num_mem_operands    <= num_mem_operands +2'h2;
             end else begin
                 mem_a_rd_req        <= '{rd_wr_en: RW_IDLE, addr: '0};
@@ -283,73 +345,70 @@ module skencode
 
     // Assigns the appropriate 32-bit portion of the buffer to keymem_a_wr_data based on consumer_selector.
     always_comb begin : API_org
-        case(consumer_selector)
-            2'h0: keymem_a_wr_data = buffer[31:0];
-            2'h1: keymem_a_wr_data = buffer[63:32];
-            2'h2: keymem_a_wr_data = buffer[95:64];
-            2'h3: keymem_a_wr_data = '0; // Ignored case
-        endcase
+        if (eta4) begin
+            keymem_a_wr_data = eta4_wr_data;
+        end
+        else begin
+            case(consumer_selector)
+                2'h0: keymem_a_wr_data = buffer[31:0];
+                2'h1: keymem_a_wr_data = buffer[63:32];
+                2'h2: keymem_a_wr_data = buffer[95:64];
+                2'h3: keymem_a_wr_data = '0; // Ignored case
+            endcase
+        end
     end : API_org
 
+    //skEncode maps a coefficient c in [-eta, eta] to eta - c. Negative values
+    //are stored as q + c, so they are recognised by q - v <= eta.
     always_comb begin : encoding
         for (int i = 0; i < 4; i++) begin
-            unique case(mem_a_rd_data[i]) inside
-                REG_SIZE'(0): begin
-                    encoded_coeffs[i] = 2;
-                    encoding_error[i] = 0;
-                end
-                REG_SIZE'(1): begin
-                    encoded_coeffs[i] = 1;
-                    encoding_error[i] = 0;
-                end
-                REG_SIZE'(2): begin
-                    encoded_coeffs[i] = 0;
-                    encoding_error[i] = 0;
-                end
-                MLDSA_Q-1: begin
-                    encoded_coeffs[i] = 3;
-                    encoding_error[i] = 0;
-                end
-                MLDSA_Q-2: begin
-                    encoded_coeffs[i] = 4;
-                    encoding_error[i] = 0;
-                end
-                default: begin
-                    encoded_coeffs[i] = 0;
-                    encoding_error[i] = 1;
-                end
-            endcase
-            unique case(mem_b_rd_data[i])
-                REG_SIZE'(0): begin
-                    encoded_coeffs[i+4] = 2;
-                    encoding_error[i+4] = 0;
-                end
-                REG_SIZE'(1): begin
-                    encoded_coeffs[i+4] = 1;
-                    encoding_error[i+4] = 0;
-                end
-                REG_SIZE'(2): begin
-                    encoded_coeffs[i+4] = 0;
-                    encoding_error[i+4] = 0;
-                end
-                MLDSA_Q-1: begin
-                    encoded_coeffs[i+4] = 3;
-                    encoding_error[i+4] = 0;
-                end
-                MLDSA_Q-2: begin
-                    encoded_coeffs[i+4] = 4;
-                    encoding_error[i+4] = 0;
-                end
-                default: begin
-                    encoded_coeffs[i+4] = 0;
-                    encoding_error[i+4] = 1;
-                end
-            endcase
+            logic [REG_SIZE-1:0] neg_a, neg_b;
+            neg_a = REG_SIZE'(MLDSA_Q) - mem_a_rd_data[i];
+            neg_b = REG_SIZE'(MLDSA_Q) - mem_b_rd_data[i];
+
+            if (mem_a_rd_data[i] <= REG_SIZE'(mldsa_eta_i)) begin
+                encoded_coeffs[i] = mldsa_eta_i - 4'(mem_a_rd_data[i]);
+                encoding_error[i] = 0;
+            end
+            else if ((neg_a != '0) && (neg_a <= REG_SIZE'(mldsa_eta_i))) begin
+                encoded_coeffs[i] = mldsa_eta_i + 4'(neg_a);
+                encoding_error[i] = 0;
+            end
+            else begin
+                encoded_coeffs[i] = '0;
+                encoding_error[i] = 1;
+            end
+
+            if (mem_b_rd_data[i] <= REG_SIZE'(mldsa_eta_i)) begin
+                encoded_coeffs[i+4] = mldsa_eta_i - 4'(mem_b_rd_data[i]);
+                encoding_error[i+4] = 0;
+            end
+            else if ((neg_b != '0) && (neg_b <= REG_SIZE'(mldsa_eta_i))) begin
+                encoded_coeffs[i+4] = mldsa_eta_i + 4'(neg_b);
+                encoding_error[i+4] = 0;
+            end
+            else begin
+                encoded_coeffs[i+4] = '0;
+                encoding_error[i+4] = 1;
+            end
         end
     end : encoding
     
     assign error_flag = (|encoding_error) & mem_rd_data_valid;
 
     `ABR_ASSERT_NEVER(SKENCODE_ERROR_FLAG, error_flag, clk, !reset_n)
+    //k, l and eta are read live, not latched on enable. An encode must therefore
+    //start fully drained, with no read pair or write of an earlier encode still
+    //in flight, and the parameter set must not move until it has finished. The
+    //eta = 4 path never leaves the idle write sequence, so no write can be left
+    //pending for a later parameter set.
+    `ABR_ASSERT(SKENCODE_WRITE_IDLE_AT_START, skencode_enable |-> (write_state == SKENC_IDLE), clk, !reset_n)
+    `ABR_ASSERT(SKENCODE_DRAINED_AT_START,
+                skencode_enable |-> (main_state == SKENC_IDLE) && !mem_rd_data_valid &&
+                                    (keymem_a_wr_req.rd_wr_en == RW_IDLE), clk, !reset_n)
+    `ABR_ASSERT(SKENCODE_PARAMS_STABLE,
+                ((main_state != SKENC_IDLE) || (write_state != SKENC_IDLE)) && !zeroize |=>
+                $stable({mldsa_k_i, mldsa_l_i, mldsa_eta_i}), clk, !reset_n)
+    `ABR_ASSERT(SKENCODE_ETA4_WRITE_IDLE, eta4 |-> (write_state == SKENC_IDLE), clk, !reset_n)
 
 endmodule

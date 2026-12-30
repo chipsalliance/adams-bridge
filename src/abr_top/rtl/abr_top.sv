@@ -94,6 +94,7 @@ module abr_top
   logic zeroize_reg;
 
   abr_sampler_mode_e         sampler_mode;
+  logic                      mldsa_eta4;
   logic                      mldsa_gamma2_88;
   logic                      mldsa_gamma1_17;
   logic                      mlkem_eta3;
@@ -213,6 +214,7 @@ module abr_top
   logic makehint_enable, makehint_done;
   logic [3:0] mldsa_k;
   logic [3:0] mldsa_l;
+  logic [3:0] mldsa_eta;
   logic [7:0] mldsa_omega;
   logic [7:0] mldsa_tau;
   logic makehint_invalid;
@@ -533,6 +535,7 @@ abr_ctrl_inst
 
   //sampler interface
   .sampler_mode_o(sampler_mode),
+  .mldsa_eta4_o(mldsa_eta4),
   .mldsa_gamma2_88_o(mldsa_gamma2_88),
   .mldsa_gamma1_17_o(mldsa_gamma1_17),
   .mlkem_eta3_o(mlkem_eta3),
@@ -598,6 +601,7 @@ abr_ctrl_inst
 
   .mldsa_k_o(mldsa_k),
   .mldsa_l_o(mldsa_l),
+  .mldsa_eta_o(mldsa_eta),
   .mldsa_omega_o(mldsa_omega),
   .mldsa_tau_o(mldsa_tau),
   .normcheck_bound_o(normcheck_bound),
@@ -745,6 +749,7 @@ sampler_top_inst
   .zeroize(zeroize_reg),
 
   .sampler_mode_i(sampler_mode),
+  .mldsa_eta4_i(mldsa_eta4),
   .gamma1_17_i(mldsa_gamma1_17),
   .eta3_i(mlkem_eta3),
   .mldsa_tau_i(mldsa_tau),
@@ -1044,6 +1049,9 @@ skencode_inst
 
   .skencode_enable(skencode_enable),
   .skencode_done(skencode_done),
+  .mldsa_k_i(mldsa_k),
+  .mldsa_l_i(mldsa_l),
+  .mldsa_eta_i(mldsa_eta),
 
   .keymem_a_wr_req(skencode_keymem_if),
   .keymem_a_wr_data(skencode_wr_data),
@@ -1066,6 +1074,10 @@ skdecode_inst
 
   .skdecode_enable(skdecode_enable),
   .skdecode_done(skdecode_done),
+
+  .mldsa_k_i(mldsa_k),
+  .mldsa_l_i(mldsa_l),
+  .mldsa_eta_i(mldsa_eta),
 
   .keymem_src_base_addr(aux_src0_base_addr), 
   .dest_base_addr(aux_dest_base_addr),

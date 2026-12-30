@@ -93,6 +93,65 @@ encapsulation or decapsulation routes its shared key to the key vault through
 `kv_mlkem_sharedkey_wr_ctrl`. The shared key is never written to the key vault
 at those sets.
 
+## Constant-time sampling at every parameter set
+
+Rejection sampling is the one place where a parameter change can turn a
+constant-time unit into a data-dependent one, because the acceptance
+probability is a function of the parameter. Every sampling unit was re-derived
+at the new sets rather than reused.
+
+| unit | what it samples | secret? | acceptance probability | constant time because |
+|---|---|---|---|---|
+| `rej_sampler` (ExpandA) | matrix **A** / **Â** | no - derived from public rho | ML-DSA 8380417/2^23, ML-KEM 3329/4096; identical at every set | length may vary; the input and the output are public |
+| `sample_in_ball` | challenge **c** | no - derived from the public c-tilde | (i + 1)/256 for position i = 256 - tau ... 255, so at least 218/256, 208/256 and 197/256 at tau = 39/49/60 | `tau_i` is a runtime input; rejection is on public data |
+| `exp_mask` (ExpandMask) | mask **y** | **yes** | no rejection at all | fixed length by construction at gamma1 = 2^17 and 2^19 |
+| `cbd_sampler` | **s**, **e**, **r** | **yes** | no rejection at all | fixed length by construction at eta1 = 2 and 3 |
+| `rej_bounded` (ExpandS) | **s1**, **s2** | **yes** | 15/16 at eta = 2, 9/16 at eta = 4 | sized separately per eta - see below |
+
+The lower acceptance probability at `eta = 4` (ML-DSA-65 key generation) is
+compensated by three mechanisms, each sized from that probability:
+
+1. **Supply margin** - `REJB_NUM_SAMPLERS_ETA4 = 20` lanes instead of 8, so the
+   bank delivers 11.25 accepts per clock against the fixed 4-coefficient sink.
+   This keeps the drain demand-limited rather than supply-limited.
+2. **Masked-Keccak hold** - `REJB_MASKED_KECCAK_HOLD_ETA4 = 85` instead of 59,
+   so the second masked permutation is never waited on mid-stream.
+3. **Constant observable length** - `REJB_ETA4_FIXED_LEN = 479`. The activation
+   is held in `ABR_SAMPLER_PAD` until a compile-time constant number of cycles
+   has elapsed, which absorbs the rare polynomial whose accepts need a third
+   Keccak state (worst case 393 cycles). Only a polynomial that needs a fourth
+   state can exceed the pad, with probability 2^-140.2 per ML-DSA-65 key
+   generation.
+
+The pad is gated by `mldsa_eta4_i`, so it is never entered at `eta = 2` and the
+timing of the other parameter sets is unchanged. The full derivation, including
+the sizing tables and why deepening the PISO does **not** close the residual, is
+in `docs/AdamsBridge_MLDSA.md`.
+
+**Scope of the claim.** The pad equalises `sampler_busy_o`, which is what the
+sequencer and everything outside Adams-Bridge observe. It does not equalise the
+internal activity trace. A cycle model of the drain puts the chance that an
+`eta = 4` polynomial's sample-memory writes differ from the common trace at about
+3.7e-4: mostly a one-cycle shift, when the first beat after the hold, or a later
+sparse beat, leaves the sample buffer short of four entries, and in about 1 in
+64 700 polynomials an extra masked Keccak permutation for a third state. The
+unchanged `eta = 2` path has the same one-cycle cases, at about 5.9e-5 per
+polynomial, and without a pad they lengthen its observable activation by one
+cycle. These effects depend only on which half bytes were rejected, not on the
+accepted coefficient values, and the randomized regression is too small to
+contain one. They are a power and EM difference rather than an architectural
+timing one on the padded path, and they are recorded here so that they stay in
+scope for the side-channel review rather than being assumed away.
+`docs/AdamsBridge_MLDSA.md` derives them and discusses how they could be
+removed.
+
+The same audit applies to the 4-coefficient datapath: every new path keeps
+`COEFF_PER_CLK = 4` at the memory interface. The eta = 4 RejBounded bank
+presents 20 lanes to an `abr_sample_buffer` with `NUM_RD = 4`, the eta1 = 3 CBD
+path keeps `CBD_NUM_SAMPLERS = CBD_VLD_SAMPLES = COEFF_PER_CLK`, and the
+gamma1 = 2^17 ExpandMask path keeps `EXP_NUM_SAMPLERS = 4` and narrows the
+sample from 20 to 18 bits rather than changing the rate.
+
 # Memory requirement
 
 The following table shows the required memory instances for Adam's Bridge:

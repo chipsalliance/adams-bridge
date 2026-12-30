@@ -2471,6 +2471,356 @@ versus 75 while sitting comfortably in the negligible-probability
 constant-time regime, and is empirically confirmed to yield exactly
 237-cycle RejBounded loops (spread = 0) across all seeds.
 
+#### eta = 4 (ML-DSA-65)
+
+The analysis above is specific to `eta = 2`. FIPS 204 Algorithm 15
+accepts a half byte `b` only when `b < 15` at `eta = 2` (and returns
+`2 - (b mod 5)`) or `b < 9` at `eta = 4` (and returns `4 - b`), so the
+acceptance probability is **15/16 at eta = 2 but only 9/16 at eta = 4**. Reusing the
+category-5 sizing at ML-DSA-65 would void the constant-time argument, so
+the `eta = 4` bank is sized separately. Two independent conditions have
+to hold.
+
+**(a) Steady-state supply margin.** The downstream sink is a hard
+`COEFF_PER_CLK = 4` coefficients per clock for the whole 64-cycle output
+of a polynomial. If the sampler bank cannot beat that rate by a
+comfortable margin, the drain is *supply* limited rather than *demand*
+limited, and the loop length tracks the number of rejections in the
+secret `s1`/`s2` sampling stream, for the entire polynomial and not just
+inside the HOLD window.
+
+| bank | lanes | accepts / clk | margin over 4 / clk |
+|------|------:|--------------:|--------------------:|
+| eta = 2 (category 5) | 8  | 7.50  | 1.875x |
+| eta = 4, 8 lanes (naive reuse) | 8  | 4.50  | **1.125x - fails** |
+| eta = 4, 12 lanes | 12 | 6.75  | 1.688x (below category 5) |
+| eta = 4, 16 lanes | 16 | 9.00  | 2.250x |
+| **eta = 4, 20 lanes (chosen)** | **20** | **11.25** | **2.812x** |
+| eta = 4, 24 lanes | 24 | 13.50 | 3.375x (see below) |
+
+A cycle-accurate Monte-Carlo of PISO + RejBounded + `abr_sample_buffer` +
+the 4-coefficient sink (`tools/scripts/rejb_model.py`) confirms the table
+for the unpadded loop. At 8 lanes and the category-5 HOLD of 59, 400 seeds
+already spread the loop length over **16 cycles** (129 - 145). Over 150 k
+seeds per point, the probability that the internal write trace departs
+from its modal shape is 5.7e-3 at 16 lanes, 3.0e-4 at 20 lanes and 1.5e-4
+at 24 lanes; the 10^6-seed run in (d) puts 20 lanes at 3.7e-4.
+Twenty-four lanes cut the one-cycle start-up and sparse-beat shifts by
+about an order of magnitude, but in whole 24-half-byte beats two Keccak
+states yield only 528 usable half bytes instead of 540, so the third-state
+shift of about 70 cycles rises about ninefold (exactly 1.4e-4 against
+1.5e-5) and becomes the dominant term. The total only halves, while the
+shifts that remain grow from one cycle to seventy. The pad in (c) fixes
+the observable length at either count, so
+`REJB_NUM_SAMPLERS_ETA4 = 20` keeps the smaller bank.
+
+**(b) HOLD window underrun.** The closed form from the previous section
+applies with `p = 9/16`. The PISO hands the lanes whole beats of `NS`
+half bytes, so the window supply is capped at the whole beats one Keccak state
+holds - `floor(272/NS)*NS`, which is 260 half bytes at 20 lanes (the other 12
+carry into the next state). Beyond about 12 lanes this term is therefore
+governed mainly by HOLD:
+
+| HOLD | Pr[underrun], 20 lanes | log2 Pr | verdict |
+|-----:|:----------------------:|:-------:|---------|
+| 59 (category-5 value) | 1.0        |   0   | **unsafe - always underruns** |
+| 70   | 8.8 x 10^-1 |  -0.2  | unsafe |
+| 80   | 6.5 x 10^-5 | -13.9  | marginal |
+| **85** | **1.3 x 10^-10** | **-32.9** | **chosen** |
+| 90   | 3.8 x 10^-19 | -61.2  | more margin, 5 more cycles |
+| 95   | 6.4 x 10^-31 | -100.3 | diminishing |
+
+`REJB_MASKED_KECCAK_HOLD_ETA4 = 85` mirrors the category-5 style of
+taking the marginal value (80) and adding a few cycles of margin, exactly
+as 49 -> 59 was done for `eta = 2`. An underrun at `HOLD = 85` cannot reach
+the observable length, which the pad in (c) fixes; it can only move internal
+write beats, and at `2^-32.9` per polynomial it is far smaller than the other
+internal-trace terms listed in (d).
+
+**Measured result.** `abr_sampler_top` carries a simulation-only profiler
+(enabled with the `+abr_rejb_profile` plusarg) that times every RejBounded
+activation and prints `ABR_REJB_LEN`. It reports two lengths:
+
+* `nat` - `sampler_start_i` to `sampler_done`, the natural length of the
+  sampling loop;
+* `len` - `sampler_start_i` to `sampler_busy_o` falling, the **observable**
+  length, which is what the sequencer and any external observer see. This is
+  the one the constant-time claim rests on, and `min`/`max`/`spread` track it.
+
+At `eta = 2` the two are the same. At `eta = 4` the `ABR_SAMPLER_PAD` state
+described under (c) below makes `len` constant at `REJB_ETA4_FIXED_LEN` while
+`nat` remains the un-padded loop length. Against the KAT suites, measuring the
+natural loop length:
+
+| parameter set | eta | lanes | HOLD | activations | loop length | spread |
+|---------------|----:|------:|-----:|------------:|------------:|-------:|
+| ML-DSA-87 (category 5) | 2 | 8  | 59 | 45 | 234 | **0** |
+| ML-DSA-65              | 4 | 20 | 85 | 22 | 260 | **0** |
+
+Both sets measure exactly `175 + HOLD` cycles in every activation. The
+175-cycle constant is the fixed FSM and first-masked-squeeze latency, and no
+measured activation stalled the drain - had one stalled, its length would
+exceed `175 + HOLD`. That is a measurement over the activations the suites
+happen to contain, not a guarantee: (d) lists the rare accept patterns that do
+lengthen the loop, by one cycle or, at `eta = 4`, by a masked permutation.
+Category-5 keygen latency is unchanged, so the 234 here and the 237-cycle figure quoted earlier in this
+section describe the same loop measured between different start and end
+events.
+
+The KAT suites use fixed seeds. The randomized keygen+sign+verify tests
+(`ML_DSA_{44,65,87}_randomized_kg_sign_verify_test`) repeat the measurement on
+random seeds, which is the case a timing argument actually rests on, and
+reproduce it exactly:
+
+| test | eta | activations | loop length | spread |
+|------|----:|------------:|------------:|-------:|
+| `ML_DSA_44_randomized_kg_sign_verify` | 2 | 24 | 234 | **0** |
+| `ML_DSA_65_randomized_kg_sign_verify` | 4 | 33 | 260 | **0** |
+| `ML_DSA_87_randomized_kg_sign_verify` | 2 | 45 | 234 | **0** |
+
+These are natural loop lengths (`nat`). The observable length (`len`) runs two
+cycles longer in every case - the FSM spends one cycle in `ABR_SAMPLER_DONE`
+and one more before `sampler_busy_o` falls - so the measured observable lengths
+are **236** at `eta = 2` (`234 + 2`) and a constant **481** at `eta = 4`
+(`REJB_ETA4_FIXED_LEN + 2 = 479 + 2`), both with `spread = 0`. That the `+2`
+tail is identical at both parameter sets and across every activation is the
+measurement that retires the one structural assumption in this argument, namely
+that the `splitter_en | splitter_ready` term folded into `sampler_busy_o` has a
+fixed, data-independent tail.
+
+Re-run the measurement after any change to `REJB_NUM_SAMPLERS_*`,
+`REJB_MASKED_KECCAK_HOLD_*`, the PISO width, or the masked Keccak latency: run
+`ML_DSA_65_keygen_KATs_test` with the `+abr_rejb_profile` plusarg and check that
+every `ABR_REJB_LEN` line in the simulation log reports `spread=0`.
+
+**(c) Whole-polynomial supply, and the `ABR_SAMPLER_PAD` state.** Conditions
+(a) and (b) make the *drain* demand-limited in steady state, but the loop only
+finishes on time **if the resident Keccak states supply the 256 coefficients
+the polynomial needs**. That proviso is a third condition, and at `eta = 4` it
+is the one that moves the observable length.
+
+`hold_o` back-pressures the PISO, so at most two Keccak states are resident
+when the drain begins. Two states hold 544 half bytes, of which the 20 lanes
+see 540 in whole beats (the other 4 carry into the third state), and at
+`p = 9/16`
+
+$$
+\Pr\!\bigl[\mathrm{Bin}(540,\,9/16) < 256\bigr] \;=\; 1.546 \times 10^{-5}
+$$
+
+so roughly one polynomial in 64 700 needs a third squeeze and runs about a
+masked permutation long. At `eta = 2` the same figure is `5.3e-194`, which is
+why category 5 never had to address this.
+
+**Raising HOLD does not close it** - the third state cannot be accommodated
+however long the first drain is delayed. **Growing the PISO does not close it
+either:** the binding constraint is not buffer depth but the masked permutation
+*rate*. Keccak state *n* is not available before
+
+$$
+111 + 109\,(n-1) \ \text{sampler cycles}
+$$
+
+whatever the buffer depth, while the drain has ended by cycle 260. State 3
+arrives at about cycle 329 into a loop that finished 69 cycles earlier. A
+deeper PISO would let state 3 be *stored* sooner, not *produced* sooner.
+
+The only closure is therefore **time**. `abr_sampler_top` gives the `eta = 4`
+RejBounded activation a compile-time constant observable length: when the
+sampling loop completes, the FSM moves to a new `ABR_SAMPLER_PAD` state and
+keeps `sampler_busy_o` asserted until `REJB_ETA4_FIXED_LEN` cycles have
+elapsed since `sampler_start_i`. Because `abr_ctrl` gates sequencer advance on
+`~sampler_busy_i`, this is the length an external observer actually sees.
+
+**Sizing the pad.** The pad has to cover the longest activation over every
+placement of the accepts, not the typical one. `tools/scripts/rejb_model.py`
+searches placements - it rejects every half byte of a prefix and then accepts
+at a fixed rate, which pushes the 256th accept as late as the states allow, and
+cross-checks that with a randomized hill climb over arbitrary per-beat accept
+counts. Grouped by the number of Keccak states the 256 accepts need, the worst
+observable lengths are:
+
+| states needed | half bytes in whole beats | worst observable length |
+|---:|---:|---:|
+| 2 | 540 | 285 |
+| 3 | 800 | 393 |
+| 4 | 1080 | 503 |
+
+Each further state adds about one masked permutation, `K_masked = 109`, as the
+arrival bound above predicts. `REJB_ETA4_FIXED_LEN = 479` therefore covers
+every activation whose accepts fit in three states, with 86 cycles of margin.
+It does **not** cover every activation that needs a fourth state, which can
+run to 503 cycles. The residual is the probability that three states fall
+short (`tools/scripts/rejb_exact.py`):
+
+| pad covers | half bytes | Pr[short] | log2 | per ML-DSA-65 keygen (11 polys) |
+|---|---:|:--|--:|--:|
+| 2 states (no pad) | 540 | 1.5e-5 | -16.0 | 2^-12.5 |
+| **3 states (`REJB_ETA4_FIXED_LEN = 479`)** | **800** | **5.7e-44** | **-143.6** | **2^-140.2** |
+| 4 states (would need 503) | 1080 | 1.0e-105 | -348.7 | 2^-345.3 |
+
+The category-5 `HOLD = 59` choice targets `2^-92` per keygen, so `2^-140.2` is
+well below the bar this design already accepted. Growing the pad to cover
+the four-state row as well would cost a further 24 cycles per polynomial for
+margin the design does not need, so the pad stays at 479. If an activation
+ever does need a fourth state and outlasts the pad,
+`ERR_REJB_ETA4_PAD_UNDERSIZED` fires in simulation.
+
+**Cost.** 260 -> 479 cycles per RejBounded polynomial, about +2.4 k cycles per
+ML-DSA-65 keygen. RejBounded is used **only in keygen** - signing reads `s1`
+and `s2` from the secret key and never samples them - so signature and
+verification latency are completely unchanged, and no other parameter set is
+affected at all. At `eta = 2` the pad is inactive: `rejb_pad_hold` is gated by
+`mldsa_eta4_i`, so `ABR_SAMPLER_PAD` is never entered and the category-5 timing
+is untouched.
+
+**(d) What the pad does not equalise, and how the residual could be reduced.**
+The pad fixes the *observable* length. The internal trace - the cycles on which
+the 64 sample-memory write beats land, and the number of masked Keccak
+permutations - can still differ between activations. A cycle model of the
+drain (`tools/scripts/rejb_model.py`, 10^6 random polynomials per `eta`) and
+exact evaluation where a closed form exists give:
+
+| mechanism | effect on the internal trace | eta = 4, per polynomial | eta = 2, per polynomial |
+|---|---|:-:|:-:|
+| start-up underrun: the first beat after HOLD has fewer than 4 accepts, so the sample buffer cannot issue the first write | first and last write one cycle late | 1.8e-4 (exact) | 4.6e-5 (exact) |
+| sparse beat: a later beat with one or two accepts while the buffer holds five entries | last write one cycle late | 1.6e-4 | 1.1e-5 |
+| third Keccak state needed, (c) | one extra masked permutation, last write about 70 cycles late | 1.5e-5 (exact) | 5.3e-194 (exact) |
+| HOLD-window underrun, (b) | write beats move | 1.3e-10 (closed form) | 1.0e-29 (closed form) |
+| **any of the above (Monte Carlo)** | | **3.7e-4** | **5.9e-5** |
+
+The number of write beats is always 64. At `eta = 4` none of these reach the
+observable length, which the pad holds at 479; about `4e-3` of ML-DSA-65 keygens
+contain one such activation. The profiler's `ABR_REJB_WTRACE` line reports, for
+every `eta = 4` activation, `beats = 64` with the first write at cycle 198 and the
+last at 261, and `firstspread = lastspread = beatspread = 0` across every seed
+in the randomized suite - consistent with the table, since a regression of a
+few dozen activations is expected to contain none of these cases.
+
+The `eta = 2` column is the category-5 path, which this change leaves as it is
+and which ML-DSA-44 shares. It has the same start-up and sparse-beat cases, and
+because there is no pad at `eta = 2` they lengthen the *observable* activation by
+one cycle as well, at about `5.9e-5` per polynomial (about `9e-4` per ML-DSA-87
+keygen). Its two-state supply shortfall of `5.3e-194` is why `eta = 2` never
+needed a pad; it does not make the internal trace constant.
+
+All of these effects depend only on *which* half bytes were rejected, never on
+the values of the accepted ones: an accepted half byte is uniform over the
+accepted range whatever the rejection pattern, so the coefficients of `s1` and
+`s2` are independent of it. What the trace exposes is the rejection pattern of
+the SHAKE stream derived from the secret seed, which is why it is recorded here
+for the side-channel review rather than dismissed.
+
+The third-state row can be removed by making the squeeze count itself a
+compile-time constant: always perform three squeezes at `eta = 4` instead of
+stopping at two whenever the polynomial happens to be satisfied. Three squeezes
+supply 800 half bytes in whole beats; the mean number of accepts is 450 with
+`sigma ~ 14.0`, so 256 sits at about `-13.8 sigma` and the probability of still
+falling short is `5.7e-44`. That would cost **no additional observable cycles**,
+because every three-state activation already fits in `REJB_ETA4_FIXED_LEN = 479`.
+It would not remove the one-cycle rows, which come from the sample buffer issuing
+its first write as soon as it holds four entries; removing those needs the
+writes decoupled from the arrival of accepts - for example a start threshold or
+a deeper buffer so that the drain runs from a fixed cycle - and that would change
+the `eta = 2` timing too.
+
+Neither is done in this change. Forcing the squeeze count is not local to the
+pad: three coupled edits would be required, and one of them is a correctness
+hazard:
+
+1. `sampler_done` is combinational (`coeff_cnt == ABR_COEFF_CNT/4`) and drives
+   `zeroize_rejb`, `zeroize_sha3` and `zeroize_piso` in the same cycle. Those
+   interlocks would have to be deferred to the end of the forced squeeze
+   sequence, which moves a zeroize of masked state.
+2. The same `sampler_done` resets `coeff_cnt` and `dest_addr` to zero. If the
+   sampler bank keeps producing `rejb_dv` during the forced extra squeeze,
+   `sampler_mem_dv_pre` stays asserted and the extra coefficients are written
+   back over the **start of the polynomial**. Memory writes would have to be
+   gated independently of the squeeze control.
+3. The `ABR_SAMPLER_RUN` / `ABR_SAMPLER_WAIT` handshake stops asserting
+   `sha3_run` as soon as `sampler_done`, so the squeeze counter and its
+   terminal condition are new state in the sampler FSM.
+
+Both are changes to the masked datapath, and the buffer change also to the
+category-5 timing, so each needs its own SCA review and its own assertions
+rather than riding along with a parameter-set change. They are recorded here as
+the identified closures for the internal-trace residual.
+
+**Guard rails.** Four assertions protect the sizing:
+
+* `ERR_REJB_ETA4_PAD_UNDERSIZED` - if the natural `sampler_done` ever lands
+  after the pad has already expired, the activation escapes through the
+  unpadded path and the length becomes secret-dependent again. This fires
+  immediately if `REJB_ETA4_FIXED_LEN` is ever undersized, for example after a
+  change to `K_masked`, the lane count, HOLD or the PISO width.
+* `ERR_REJB_PAD_AT_ETA2` - the pad must never be entered at `eta = 2`, which
+  pins the category-5 timing.
+* `ERR_REJB_ETA4_EARLY_DONE` - an `eta = 4` RejBounded activation must not be
+  able to reach `ABR_SAMPLER_DONE`, and therefore must not be able to drop
+  `sampler_busy_o`, before the pad has expired. This is the direct statement of
+  the constant observable length; `ERR_REJB_ETA4_PAD_UNDERSIZED` only says that
+  the natural completion lands inside the pad window.
+* `ERR_REJB_START_DURING_PAD` - a start pulse must never land in the pad. The
+  sequencer gates a new start on `~sampler_busy_i` so it cannot, but if it ever
+  did it would reset the pad counter without launching an operation.
+
+**What the claim covers, and what it does not.** The pad equalises
+`sampler_busy_o`, which is the only thing `abr_ctrl` and therefore anything
+outside Adams-Bridge can observe: `ABR_CTRL_DONE` advances the sequencer on
+`~sampler_busy_i`, so the whole keygen schedule downstream of a RejBounded
+activation now moves on a fixed cycle. It does **not** equalise the *internal*
+activity trace: in about `3.7e-4` of `eta = 4` polynomials the
+`sampler_mem_dv_o` write beats to the sample memory move - by one cycle in most
+of them, and by about `K_masked` cycles, with an extra masked Keccak
+permutation, in the `1.5e-5` that need a third state - inside a busy window that
+is now constant. That difference is invisible architecturally - the sample
+memory is internal to `abr_top` - but it is a power and EM difference, and it is
+called out here rather than hidden so that the side-channel review has it in
+scope.
+
+The activity inside `abr_sampler_top` that produces those writes is not
+constant either, and it varies far more often. The number of half bytes each
+beat accepts sets the RejBounded back-pressure (`data_hold_o`), and through it
+the cycles on which the PISO refills and the masked Keccak starts its next
+permutation. Those cycles differ between activations in nearly every
+polynomial, at `eta = 4` and on the `eta = 2` path alike; the `eta = 2` path is
+not changed here and has always behaved this way. Like the write trace, this
+timing never reaches `sampler_busy_o`, but it is a power and EM difference
+inside the sampler and is in scope for the same side-channel review.
+
+The category-5 path has the same one-cycle internal cases but no pad, so there
+they reach the observable length as well; (d) gives the rates. At `eta = 4` the
+external length is fixed except with probability `2^-143.6` per polynomial,
+while the sample-memory write trace differs with probability about `3.7e-4`
+and the sampler-internal timing above differs in nearly every polynomial; only
+the external one could be closed without restructuring the datapath. The profiler
+therefore measures both: `ABR_REJB_LEN` reports the observable length and
+`ABR_REJB_WTRACE` reports the first beat, last beat and beat count of the write
+trace, so that the write trace is measured over the whole regression rather
+than assumed.
+
+**Residual leak surface after the pad.** What remains in the observable length
+is `2^-140.2` per ML-DSA-65 keygen, below the `2^-92` bound the category-5 HOLD
+was sized against; the internal-trace cases in (d) and the sampler-internal
+timing described above remain for the side-channel review. For completeness,
+the same class of residual exists in `rej_sampler` (ExpandA) and is not padded
+there - deliberately, because ExpandA samples the
+*public* matrix **A** from the *public* seed rho, so a seed-dependent length
+leaks nothing secret. RejBounded is padded precisely because it samples the
+secret `s1`/`s2`.
+
+**Implementation.** The two banks are physically separate
+(`rej_bounded_ctrl`): the category-5 path keeps 8 `rej_bounded2` lanes
+and a 3-bit `abr_sample_buffer`, and the `eta = 4` path adds 20
+`rej_bounded4` lanes and a 4-bit buffer. The
+input valid of each bank is gated by `eta4_i` so the inactive bank never
+fills, and the outputs are muxed on `eta4_i`, which is the public
+parameter set and never secret material. Splitting the banks (rather than
+widening the shared one) keeps the category-5 buffer at exactly
+3 bits. `abr_sampler_top` selects the
+matching PISO output rate through the new `ABR_REJB4_MODE`, so the PISO
+hands over 20 half bytes per cycle instead of 8.
+
 ## SampleInBall architecture
 
 SampleInBall is a procedure that uses the SHAKE256 of a seed ρ to produce a random element of Bτ. The procedure uses the Fisher-Yates shuffle method. The signs of the nonzero entries of c are determined by the first 8 bytes of H(ρ), and the following bytes of H(ρ) are used to determine the locations of those nonzero entries.
