@@ -41,8 +41,8 @@ The project contains comprehensive documentation of all submodules for ML-DSA an
 The control register carries a two-bit parameter set field per algorithm,
 defined for every NIST parameter set: ML-DSA-44, -65 and -87 (FIPS 204
 Table 1) and ML-KEM-512, -768 and -1024 (FIPS 203 Table 2). This revision
-implements ML-DSA-87 and ML-KEM-1024; a command issued with any other
-encoding sets `<ALG>_STATUS.ERROR` and does not run.
+implements every ML-KEM set and ML-DSA-87; an ML-DSA command issued with
+encoding `01` or `10` sets `MLDSA_STATUS.ERROR` and does not run.
 
 | field | 00 | 01 | 10 | 11 |
 |---|---|---|---|---|
@@ -84,6 +84,14 @@ Before writing one of these
 apertures, software selects the set it is about to run. Zeroize and reset
 return the selection to category 5, so a driver that only uses category 5 needs
 no extra write.
+
+**Key vault paths.** When Adams Bridge is built with `CALIPTRA`, the ML-KEM
+key vault seed and shared key paths are supported only at ML-KEM-1024. An
+ML-KEM-512 or ML-KEM-768 command sets `MLKEM_STATUS.ERROR` and does not run if
+a key vault seed was read through `kv_mlkem_seed_rd_ctrl`, or if an
+encapsulation or decapsulation routes its shared key to the key vault through
+`kv_mlkem_sharedkey_wr_ctrl`. The shared key is never written to the key vault
+at those sets.
 
 # Memory requirement
 

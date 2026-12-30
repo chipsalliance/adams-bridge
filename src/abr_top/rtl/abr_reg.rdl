@@ -364,8 +364,8 @@ addrmap abr_reg {
                        [br] hardware interface and then will be erased"; singlepulse;} ZEROIZE = 1'b0;
         field {desc = "ML-KEM parameter set selection (FIPS 203 Table 2). This can be:
                 [br]            00 for ML-KEM-1024 (category 5, the reset default)
-                [br]            01 for ML-KEM-512 (category 1, not yet implemented)
-                [br]            10 for ML-KEM-768 (category 3, not yet implemented)
+                [br]            01 for ML-KEM-512 (category 1)
+                [br]            10 for ML-KEM-768 (category 3)
                 [br]            11 reserved
                 [br] A write to this register while the core is ready selects the
                 [br] written set if that set is implemented, including 00, so software can
@@ -375,9 +375,8 @@ addrmap abr_reg {
                 [br] for the whole operation, so it cannot be changed mid-operation.
                 [br] The field is write-only and reads as 0; the selected
                 [br] set stays in effect until the next accepted write, zeroize or reset.
-                [br] A command issued with the reserved encoding, or with an encoding
-                [br] that is not yet implemented, sets MLKEM_STATUS.ERROR and does not
-                [br] run; such a write without a command is ignored."; swwe = abr_ready; swmod; hwclr;} PARAM_SET[2] = 2'b0;
+                [br] A command issued with the reserved encoding sets MLKEM_STATUS.ERROR
+                [br] and does not run; a reserved write without a command is ignored."; swwe = abr_ready; swmod; hwclr;} PARAM_SET[2] = 2'b0;
     
     } MLKEM_CTRL;
 

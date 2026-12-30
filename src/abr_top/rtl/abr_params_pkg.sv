@@ -68,16 +68,17 @@ package abr_params_pkg;
     endcase
   endfunction
 
-  //Only the category 5 sets are implemented so far. Every other encoding,
-  //including the reserved one, is rejected. Admitting another set also needs
-  //its key, signature and ciphertext aperture layout, the per-set datapath
-  //selects (k, l, eta, compression and coding widths) and KATs for that set.
+  //Every ML-KEM set is implemented. ML-DSA implements only the category 5
+  //set so far; every other ML-DSA encoding, including the reserved one, is
+  //rejected. Admitting another ML-DSA set also needs its key and signature
+  //aperture layout, its per-set datapath selects (k, l, eta, gamma and coding
+  //widths) and KATs for that set.
   function automatic bit mldsa_param_set_supported(input mldsa_param_set_e s);
     mldsa_param_set_supported = (s == MLDSA_PARAM_87);
   endfunction
 
   function automatic bit mlkem_param_set_supported(input mlkem_param_set_e s);
-    mlkem_param_set_supported = (s == MLKEM_PARAM_1024);
+    mlkem_param_set_supported = (s != MLKEM_PARAM_RSVD);
   endfunction
 
   //gamma2 = (q-1)/GAMMA2_DIV. FIPS 204 Table 1: 32 for ML-DSA-65/87, 88 for ML-DSA-44.
