@@ -31,6 +31,8 @@ module ntt_masked_pwm
     input wire clk,
     input wire reset_n,
     input wire zeroize,
+    input wire en_mult,
+    input wire en_add,
     input wire accumulate,
     input wire [1:0][WIDTH-1:0] u,
     input wire [1:0][WIDTH-1:0] v,
@@ -54,7 +56,7 @@ module ntt_masked_pwm
             mul_res_packed <= '0;
             w_reg <= '0;
         end
-        else begin
+        else if (en_add) begin
             for (int i = 0; i < WIDTH; i++) begin
                 mul_res_packed[0][i] <= mul_res[i][0];
                 mul_res_packed[1][i] <= mul_res[i][1];
@@ -71,6 +73,7 @@ module ntt_masked_pwm
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en_mult),
         .u(u),
         .v(v),
         .rnd0(rnd[0]),
@@ -88,6 +91,7 @@ module ntt_masked_pwm
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en_add),
         .sub(1'b0),
         .u(mul_res_packed),
         .v(w),

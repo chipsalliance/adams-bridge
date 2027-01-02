@@ -31,6 +31,7 @@ module ntt_mlkem_masked_butterfly1x2
         input wire clk,
         input wire reset_n,
         input wire zeroize,
+        input wire en,
         input mlkem_masked_bf_uvwi_t uvw_i,
         input [4:0][13:0] rnd_i,
         
@@ -63,6 +64,7 @@ module ntt_mlkem_masked_butterfly1x2
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .opu_i(u00),
         .opv_i(v00),
         .opw_i(w00),
@@ -77,6 +79,7 @@ module ntt_mlkem_masked_butterfly1x2
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .opu_i(u01),
         .opv_i(v01),
         .opw_i(w01),
@@ -133,7 +136,7 @@ module ntt_mlkem_masked_butterfly1x2
         else if (zeroize) begin
             uv_o <= 'h0;
         end
-        else begin
+        else if (en) begin
             uv_o.u20_o <= NTT_REG_SIZE'(u10_div2);
             uv_o.u21_o <= NTT_REG_SIZE'(v10_div2);
             uv_o.v20_o <= NTT_REG_SIZE'(u11_div2);

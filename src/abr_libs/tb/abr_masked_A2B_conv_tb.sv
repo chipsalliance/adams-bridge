@@ -53,6 +53,7 @@ module abr_masked_A2B_conv_tb;
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .x(x),
         .rnd(rnd),
         .rnd_for_Boolean0(rnd_for_Boolean0),

@@ -28,6 +28,7 @@ module masked_barrett_if_cond_v2
         input wire clk,
         input wire rst_n,
         input wire zeroize,
+        input wire en,
         input wire [1:0][13:0] c_rolled,
         input wire [11:0] rnd_12bit,
         input wire [13:0] rnd_14bit,
@@ -82,6 +83,7 @@ module masked_barrett_if_cond_v2
                 .clk(clk),
                 .rst_n(rst_n),
                 .zeroize(zeroize),
+                .en(en),
                 .x(c_carry),
                 .y({q_share[1][i_AND], q_share[0][i_AND]}),
                 .rnd(rnd_14bit[i_AND]),
@@ -97,6 +99,7 @@ module masked_barrett_if_cond_v2
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .x_boolean(boolean_y_unpacked),
         .rnd(rnd_14bit[MLKEM_Q_WIDTH-1:0]),
         .x_arith(arith_Q_unpacked)

@@ -29,6 +29,9 @@ module ntt_masked_gs_butterfly
         input wire clk,
         input wire reset_n,
         input wire zeroize,
+        input wire en_mult,
+        input wire en_gs,
+        input wire en_add,
 
         input wire [1:0][WIDTH-1:0] opu_i,
         input wire [1:0][WIDTH-1:0] opv_i,
@@ -65,6 +68,7 @@ module ntt_masked_gs_butterfly
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en_add),
         .sub(1'b0),
         .u((pwm_mode & accumulate) ? {mul_res1_reg, mul_res0_reg} : opu_i),
         .v((pwm_mode & accumulate) ? opw_i : opv_i),
@@ -82,6 +86,7 @@ module ntt_masked_gs_butterfly
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en_gs),
         .input_reg(add_res),
         .delayed_reg(add_res_reg)
     );
@@ -94,6 +99,7 @@ module ntt_masked_gs_butterfly
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en_gs),
         .sub(1'b1),
         .u(opu_i),
         .v(opv_i),
@@ -128,7 +134,7 @@ module ntt_masked_gs_butterfly
                 w_reg[i] <= 'h0;
             end
         end
-        else begin
+        else if (en_gs) begin
             w_reg <= {opw_i, w_reg[MASKED_ADD_SUB_LATENCY-1:1]};
         end
     end
@@ -140,6 +146,7 @@ module ntt_masked_gs_butterfly
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en_mult),
         .u(pwm_mode ? opu_i : sub_res_packed),
         .v(pwm_mode ? opv_i : w_reg[0]),
         .rnd0(rnd_i[2]),
@@ -175,12 +182,16 @@ module ntt_masked_gs_butterfly
             end
         end
         else begin
-            for (int i =0; i < WIDTH; i++) begin
-                mul_res0_reg[i] <= mul_res0[i];
-                mul_res1_reg[i] <= mul_res1[i];
+            if (en_add) begin
+                for (int i = 0; i < WIDTH; i++) begin
+                    mul_res0_reg[i] <= mul_res0[i];
+                    mul_res1_reg[i] <= mul_res1[i];
+                end
             end
-            u_o_reg <= add_res_reg;
-            v_o_reg <= mul_res;
+            if (en_gs) begin
+                u_o_reg <= add_res_reg;
+                v_o_reg <= mul_res;
+            end
         end
     end
 

@@ -34,6 +34,7 @@
         input wire clk,             // Clock signal
         input wire rst_n,           // Active low reset signal
         input wire zeroize,         // Zeroize signal
+        input wire en,              // Clock-gate enable
         input wire [1:0] x,         // 2-bit input x
         input wire [1:0] y,         // 2-bit input y
         input wire rnd,             // Random bit for masking
@@ -62,7 +63,7 @@
                 resharing[i] <= 1'b0;
             end
         end
-        else begin
+        else if (en) begin
             resharing[0] <= calculation[0];         // Pass-through without masking
             resharing[1] <= calculation[1] ^ rnd;   // Masking with random bit
             resharing[2] <= calculation[2] ^ rnd;   // Masking with random bit

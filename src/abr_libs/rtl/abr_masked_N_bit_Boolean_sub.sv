@@ -25,6 +25,7 @@ module abr_masked_N_bit_Boolean_sub #(
     input wire clk,                    // Clock signal
     input wire rst_n,                  // Active low reset signal
     input wire zeroize,                // Zeroize signal
+    input wire en,                     // Clock-gate enable
     input wire sub_i,
     input wire [1:0] x [WIDTH-1:0],    // WIDTH-bit input operand x
     input wire [1:0] y [WIDTH-1:0],    // WIDTH-bit input operand y
@@ -58,7 +59,7 @@ module abr_masked_N_bit_Boolean_sub #(
                     x_reg[i] <= '0;
                     y_reg[i] <= '0;
                 end
-                else begin
+                else if (en) begin
                     for (int j = 0; j < WIDTH; j = j + 1) begin
                         if (j == 0) begin
                             x_reg[i][j] <= x[i];
@@ -80,7 +81,7 @@ module abr_masked_N_bit_Boolean_sub #(
                 else if (zeroize) begin
                     sum_reg[i] <= '0;
                 end
-                else begin
+                else if (en) begin
                     for (int j = i; j < WIDTH; j = j + 1) begin
                         if (j == i && i == WIDTH-1) begin
                             sum_reg[i][j] <= the_last_sum;
@@ -100,6 +101,7 @@ module abr_masked_N_bit_Boolean_sub #(
                     .clk(clk),              // Connect clk to clk
                     .rst_n(rst_n),          // Connect rst_n to rst_n
                     .zeroize(zeroize),      // Connect zeroize to zeroize
+                    .en(en),                // Connect en to en
                     .x(x_reg[i][i]),        // Connect x to the last stage of the x pipeline
                     .y(y_reg[i][i]),        // Connect y to the last stage of the y pipeline
                     .c_in(carry[i]),        // Connect c_in to carry[i]
@@ -118,7 +120,7 @@ module abr_masked_N_bit_Boolean_sub #(
         else if (zeroize) begin
             the_last_sum    <= 2'b00;
         end
-        else begin
+        else if (en) begin
             the_last_sum <= x_reg[WIDTH-1][WIDTH-1] ^ y_reg[WIDTH-1][WIDTH-1] ^ carry[WIDTH-1];
         end
     end

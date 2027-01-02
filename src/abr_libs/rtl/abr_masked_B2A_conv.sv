@@ -37,6 +37,7 @@
     input wire               clk,
     input wire               rst_n,
     input wire               zeroize,
+    input wire               en,
 
     input wire [WIDTH-1:0]   rnd,
     input wire [1:0]         x_boolean [WIDTH-1:0], // First-order masked input
@@ -67,7 +68,7 @@
                 x_arith[i]      <= 'h0;
             end
         end
-        else begin
+        else if (en) begin
             for (int i = 0; i < WIDTH; i++) begin
                 Gamma_reg[i]    <= Gamma[i];
                 x0[i]           <= x_boolean[i][0];

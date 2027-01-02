@@ -95,6 +95,80 @@ logic [1:0][MLKEM_MASKED_WIDTH-1:0] z0_share, z1_share;
 //pairwm output shares
 logic [1:0][MLKEM_MASKED_WIDTH-1:0] mlkem_uv0_share, mlkem_uv1_share, mlkem_uv2_share, mlkem_uv3_share;
 
+//----------------------------------------------------
+//Public pipeline activity counters for fine-grain clock-gating enables.
+//Counters live on the ungated clock; zeroize clears all counters and
+//overrides en inside every leaf always_ff block.
+//----------------------------------------------------
+logic mldsa_gs_accept, mldsa_pwm_accept, mldsa_pwm_acc_accept;
+logic mlkem_gs_accept, mlkem_pairwm_accept, passthrough_accept, unmasked_w_accept;
+logic mldsa_gs_en, mldsa_pwm_en, mldsa_pwm_acc_en;
+logic mlkem_gs_en, mlkem_pairwm_en, passthrough_en, unmasked_w_en;
+logic uv_share_in_en, masked_w10_en;
+
+logic [8:0] mldsa_gs_cnt;       // covers MASKED_BF_STAGE1_LATENCY (266 cycles: 0..265)
+logic [8:0] mldsa_pwm_cnt;      // covers MASKED_PWM_LATENCY-1 (210 cycles: 0..209)
+logic [8:0] mldsa_pwm_acc_cnt;  // covers MASKED_PWM_ACC_LATENCY (264 cycles: 0..263)
+logic [4:0] mlkem_gs_cnt;       // covers MLKEM_MASKED_BF_STAGE1_LATENCY (16 cycles: 0..15)
+logic [4:0] mlkem_pairwm_cnt;   // covers MLKEM_MASKED_PAIRWM_ACC_LATENCY (24 cycles: 0..23)
+logic [4:0] passthrough_cnt;    // covers MLKEM_MASKED_BF_STAGE1_LATENCY (16 cycles: 0..15)
+logic [2:0] unmasked_w_cnt;     // covers UNMASKED_BF_STAGE1_LATENCY (5 cycles: 0..4)
+
+assign mldsa_gs_accept      = enable & ~mlkem & (mode == gs) & masking_en;
+assign mldsa_pwm_accept     = enable & ~mlkem & (mode == pwm) & masking_en;
+assign mldsa_pwm_acc_accept = mldsa_pwm_accept & accumulate;
+assign mlkem_gs_accept      = enable &  mlkem & (mode == gs) & masking_en;
+assign mlkem_pairwm_accept  = enable &  mlkem & (mode == pairwm) & masking_en;
+assign passthrough_accept   = enable & (ntt_passthrough | (intt_passthrough & ~masking_en));
+assign unmasked_w_accept    = enable & ~masking_en & (mode inside {ct, gs});
+
+assign mldsa_gs_en      = mldsa_gs_accept      | (mldsa_gs_cnt      != '0);
+assign mldsa_pwm_en     = mldsa_pwm_accept     | (mldsa_pwm_cnt     != '0);
+assign mldsa_pwm_acc_en = mldsa_pwm_acc_accept | (mldsa_pwm_acc_cnt != '0);
+assign mlkem_gs_en      = mlkem_gs_accept      | (mlkem_gs_cnt      != '0);
+assign mlkem_pairwm_en  = mlkem_pairwm_accept  | (mlkem_pairwm_cnt  != '0);
+assign passthrough_en   = passthrough_accept   | (passthrough_cnt   != '0);
+assign unmasked_w_en    = unmasked_w_accept    | (unmasked_w_cnt    != '0);
+assign uv_share_in_en   = mldsa_gs_accept      | mlkem_gs_accept;
+assign masked_w10_en    = mldsa_gs_en          | mlkem_gs_en;
+
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n) begin
+        mldsa_gs_cnt      <= '0;
+        mldsa_pwm_cnt     <= '0;
+        mldsa_pwm_acc_cnt <= '0;
+        mlkem_gs_cnt      <= '0;
+        mlkem_pairwm_cnt  <= '0;
+        passthrough_cnt   <= '0;
+        unmasked_w_cnt    <= '0;
+    end
+    else if (zeroize) begin
+        mldsa_gs_cnt      <= '0;
+        mldsa_pwm_cnt     <= '0;
+        mldsa_pwm_acc_cnt <= '0;
+        mlkem_gs_cnt      <= '0;
+        mlkem_pairwm_cnt  <= '0;
+        passthrough_cnt   <= '0;
+        unmasked_w_cnt    <= '0;
+    end
+    else begin
+        mldsa_gs_cnt      <= mldsa_gs_accept      ? 9'(MASKED_BF_STAGE1_LATENCY - 1) :
+                             (mldsa_gs_cnt != '0) ? mldsa_gs_cnt - 9'd1 : 9'd0;
+        mldsa_pwm_cnt     <= mldsa_pwm_accept     ? 9'(MASKED_PWM_LATENCY - 2) :
+                             (mldsa_pwm_cnt != '0) ? mldsa_pwm_cnt - 9'd1 : 9'd0;
+        mldsa_pwm_acc_cnt <= mldsa_pwm_acc_accept ? 9'(MASKED_PWM_ACC_LATENCY - 1) :
+                             (mldsa_pwm_acc_cnt != '0) ? mldsa_pwm_acc_cnt - 9'd1 : 9'd0;
+        mlkem_gs_cnt      <= mlkem_gs_accept      ? 5'(MLKEM_MASKED_INTT_LATENCY - 1) :
+                             (mlkem_gs_cnt != '0) ? mlkem_gs_cnt - 5'd1 : 5'd0;
+        mlkem_pairwm_cnt  <= mlkem_pairwm_accept  ? 5'(MLKEM_MASKED_PAIRWM_ACC_LATENCY - 1) :
+                             (mlkem_pairwm_cnt != '0) ? mlkem_pairwm_cnt - 5'd1 : 5'd0;
+        passthrough_cnt   <= passthrough_accept   ? 5'(MLKEM_MASKED_BF_STAGE1_LATENCY - 1) :
+                             (passthrough_cnt != '0) ? passthrough_cnt - 5'd1 : 5'd0;
+        unmasked_w_cnt    <= unmasked_w_accept    ? 3'(UNMASKED_BF_STAGE1_LATENCY - 1) :
+                             (unmasked_w_cnt != '0) ? unmasked_w_cnt - 3'd1 : 3'd0;
+    end
+end
+
 //w delay flops
 //Flop the twiddle factor 5x to correctly pass in values to the 2nd set of bf units
 always_ff @(posedge clk or negedge reset_n) begin
@@ -110,7 +184,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         mlkem_w10_reg <= 'h0;
         mlkem_w11_reg <= 'h0;
     end
-    else begin
+    else if (unmasked_w_en) begin
         mldsa_w10_reg <= {uvw_i.w10_i, mldsa_w10_reg[UNMASKED_BF_STAGE1_LATENCY-1:1]};
         mldsa_w11_reg <= {uvw_i.w11_i, mldsa_w11_reg[UNMASKED_BF_STAGE1_LATENCY-1:1]};
 
@@ -127,7 +201,7 @@ always_ff @(posedge clk or negedge reset_n) begin
     else if (zeroize) begin
         masked_w10_reg <= 'h0;
     end
-    else begin
+    else if (masked_w10_en) begin
         masked_w10_reg <= {bf_shares_uvw_i.w10_i, masked_w10_reg[MASKED_BF_STAGE1_LATENCY-1:1]};
     end
 end
@@ -206,6 +280,8 @@ ntt_masked_pwm #(
     .clk(clk),
     .reset_n(reset_n),
     .zeroize(zeroize),
+    .en_mult(mldsa_pwm_en),
+    .en_add(mldsa_pwm_acc_en),
     .accumulate(accumulate),
     .u(u00_share),
     .v(v00_share),
@@ -220,6 +296,8 @@ ntt_masked_pwm #(
     .clk(clk),
     .reset_n(reset_n),
     .zeroize(zeroize),
+    .en_mult(mldsa_pwm_en),
+    .en_add(mldsa_pwm_acc_en),
     .accumulate(accumulate),
     .u(u01_share),
     .v(v01_share),
@@ -254,7 +332,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             twiddle_w01_share[i]     <= 'h0;
         end
     end
-    else begin
+    else if (uv_share_in_en) begin
         uv00_share_reg <= bf_shares_uvw_i.u00_i;
         uv01_share_reg <= (gs_mode & masking_en & !intt_passthrough) ? bf_shares_uvw_i.v00_i : bf_shares_uvw_i.u01_i;
         uv10_share_reg <= (gs_mode & masking_en & !intt_passthrough) ? bf_shares_uvw_i.u01_i : bf_shares_uvw_i.v00_i;
@@ -279,6 +357,9 @@ ntt_masked_butterfly1x2 #(
     .clk(clk),
     .reset_n(reset_n),
     .zeroize(zeroize),
+    .en_mult(mldsa_gs_en | mldsa_pwm_en),
+    .en_gs(mldsa_gs_en),
+    .en_add(mldsa_gs_en | mldsa_pwm_acc_en),
     .uvw_i(masked_pwm_mode ? {u10_share, u11_share, v10_share, v11_share, w10_share, w11_share} : {uv00_share_reg, uv10_share_reg, uv01_share_reg, uv11_share_reg, twiddle_w00_share, twiddle_w01_share}),
     .rnd_i({rnd_i[1], rnd_i[0], rnd_i[4], rnd_i[3], rnd_i[2]}),
     .mode(mode),
@@ -295,6 +376,7 @@ ntt_mlkem_masked_butterfly1x2 mlkem_masked_bf_1x2_inst0
     .clk(clk),
     .reset_n(reset_n),
     .zeroize(zeroize),
+    .en(mlkem_gs_en),
     .uvw_i({{uv00_share_reg[1][MLKEM_MASKED_WIDTH-1:0], uv00_share_reg[0][MLKEM_MASKED_WIDTH-1:0]},
             {uv10_share_reg[1][MLKEM_MASKED_WIDTH-1:0], uv10_share_reg[0][MLKEM_MASKED_WIDTH-1:0]}, 
             {uv01_share_reg[1][MLKEM_MASKED_WIDTH-1:0], uv01_share_reg[0][MLKEM_MASKED_WIDTH-1:0]}, 
@@ -364,7 +446,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         v10_reg <= '0;
         v11_reg <= '0;
     end
-    else begin
+    else if (passthrough_en) begin
         u10_reg <= {u10, u10_reg[MLKEM_MASKED_BF_STAGE1_LATENCY-1:1]};
         u11_reg <= {u11, u11_reg[MLKEM_MASKED_BF_STAGE1_LATENCY-1:1]};
 
@@ -538,6 +620,7 @@ ntt_masked_pairwm mlkem_masked_pawm_inst0 (
     .clk(clk),
     .reset_n(reset_n),
     .zeroize(zeroize),
+    .en(mlkem_pairwm_en),
     .accumulate(accumulate),
     .u0({u00_share[1][MLKEM_MASKED_WIDTH-1:0], u00_share[0][MLKEM_MASKED_WIDTH-1:0]}),
     .v0({v00_share[1][MLKEM_MASKED_WIDTH-1:0], v00_share[0][MLKEM_MASKED_WIDTH-1:0]}),
@@ -556,6 +639,7 @@ ntt_masked_pairwm mlkem_masked_pawm_inst1 (
     .clk(clk),
     .reset_n(reset_n),
     .zeroize(zeroize),
+    .en(mlkem_pairwm_en),
     .accumulate(accumulate),
     .u0({u10_share[1][MLKEM_MASKED_WIDTH-1:0], u10_share[0][MLKEM_MASKED_WIDTH-1:0]}),
     .v0({v10_share[1][MLKEM_MASKED_WIDTH-1:0], v10_share[0][MLKEM_MASKED_WIDTH-1:0]}),

@@ -59,6 +59,7 @@ module masked_barrett_if_cond
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .x(c_rolled_unpacked),
         .rnd(rnd_14bit),
         .rnd_for_Boolean0(rnd_for_Boolean0),
@@ -92,6 +93,7 @@ module masked_barrett_if_cond
                 .clk(clk),
                 .rst_n(rst_n),
                 .zeroize(zeroize),
+                .en(1'b1),
                 .x(c_carry),
                 .y({q_share[1][i_AND], q_share[0][i_AND]}),
                 .rnd(rnd_12bit[i_AND]),
@@ -107,6 +109,7 @@ module masked_barrett_if_cond
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .x_boolean(boolean_y_unpacked),
         .rnd(rnd_12bit),
         .x_arith(arith_Q_unpacked)

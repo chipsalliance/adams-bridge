@@ -30,6 +30,7 @@ module ntt_masked_BFU_mult
     input wire clk,
     input wire reset_n,
     input wire zeroize,
+    input wire en,
     input wire [1:0][WIDTH-1:0] u,
     input wire [1:0][WIDTH-1:0] v,
     input wire [WIDTH-1:0] rnd0, rnd1, rnd2, rnd3, rnd4,
@@ -55,6 +56,7 @@ module ntt_masked_BFU_mult
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .random(rnd0),
         .x(u),
         .y(v),
@@ -81,6 +83,7 @@ module ntt_masked_BFU_mult
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .x(mul_res),
         .rnd(rnd1),
         .rnd_for_Boolean0(rnd2),
@@ -95,6 +98,7 @@ module ntt_masked_BFU_mult
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .rnd0_11(rnd0[10:0]),
         .rnd1_11(rnd0[21:11]),
         .rnd2_11(rnd0[32:22]),
@@ -123,6 +127,7 @@ module ntt_masked_BFU_mult
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .rnd(rnd0),
         .x_boolean(mul_res_bool_reduced_padded),
         .x_arith(mul_res_reduced)
@@ -145,7 +150,7 @@ module ntt_masked_BFU_mult
             for (int i = 0; i < WIDTH; i++)
                 res[i] <= 2'h0;
         end
-        else begin
+        else if (en) begin
             res <= mul_res_reduced;
         end
     end

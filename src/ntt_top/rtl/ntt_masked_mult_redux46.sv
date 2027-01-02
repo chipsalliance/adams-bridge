@@ -29,6 +29,7 @@ module ntt_masked_mult_redux46
     input wire clk,
     input wire rst_n,
     input wire zeroize,
+    input wire en,
     input wire [10:0] rnd0_11,
     input wire [10:0] rnd1_11,
     input wire [10:0] rnd2_11,
@@ -185,6 +186,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .x(z_22_13),
         .y(z_32_23),
         .rnd(rnd0_11),
@@ -198,6 +200,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .x(z_42_33),
         .y(z_45_43_padded_8),
         .rnd(rnd1_11),
@@ -211,6 +214,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .x(tmp_padded),
         .y(tmp0_padded),
         .rnd(rnd0_12),
@@ -225,6 +229,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .x(c11_10_padded_9),
         .y(c9_0_padded),
         .rnd(rnd2_11),
@@ -239,6 +244,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(z_12_0),
         .delayed_reg(z_12_0_delayed)
     );
@@ -248,6 +254,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .rnd(rnd_3WIDTH),
         .d10_0(d10_0),
         .z_12_0(z_12_0_delayed),
@@ -262,6 +269,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(z_45_43),
         .delayed_reg(z_45_43_delayed)
     );
@@ -273,6 +281,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .x(c11_10_padded_2),
         .y(z_45_43_delayed),
         .rnd(rnd0_4),
@@ -288,6 +297,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(z_45_33),
         .delayed_reg(z_45_33_delayed)
     );
@@ -299,6 +309,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .x(f3_0_padded_10),
         .y(z_45_33_delayed),
         .rnd(rnd0_14),
@@ -313,6 +324,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(z_45_23),
         .delayed_reg(z_45_23_delayed)
     );
@@ -322,6 +334,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .rnd(rnd_3WIDTH),
         .sub_i       (1'b0),
         .opa_i_masked(z_45_23_delayed),
@@ -337,6 +350,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(d22_0),
         .delayed_reg(d22_0_delayed)
     );
@@ -346,6 +360,7 @@ module ntt_masked_mult_redux46
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .rnd(rnd_3WIDTH),
         .sub_i       (1'b1),
         .opa_i_masked(d22_0_delayed),

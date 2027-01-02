@@ -27,6 +27,7 @@ module abr_delay_masked_shares
     input  wire clk,
     input  wire rst_n,
     input  wire zeroize,
+    input  wire en,
     input  wire [1:0] input_reg [WIDTH-1:0], // Input signal
     output logic [1:0] delayed_reg [WIDTH-1:0] // Delayed output
 );
@@ -48,7 +49,7 @@ module abr_delay_masked_shares
                 shift_reg[j] <= '0;
             end
         end
-        else begin
+        else if (en) begin
             // Shift the values through the registers
             for (int j = 0; j < N-1; j = j + 1) begin
                 shift_reg[j+1] <= shift_reg[j];

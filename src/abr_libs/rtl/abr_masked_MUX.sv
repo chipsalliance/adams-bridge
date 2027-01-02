@@ -26,6 +26,7 @@ module abr_masked_MUX #(
     input wire                  clk,         // Clock signal
     input wire                  rst_n,       // Active low reset signal
     input wire                  zeroize,     // Zeroize signal
+    input wire                  en,          // Clock-gate enable
     input wire                  sub_i,       // Subtract signal (unmasked)
     input wire  [1:0]           carry0,      // Masked carry0 input
     input wire  [1:0]           carry1,      // Masked carry1 input
@@ -78,6 +79,7 @@ module abr_masked_MUX #(
                 .clk(clk),
                 .rst_n(rst_n),
                 .zeroize(zeroize),
+                .en(en),
                 .x(xyk[i_AND]),
                 .y(s),
                 .rnd(rnd_and[i_AND]),
@@ -94,6 +96,7 @@ module abr_masked_MUX #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(r1_k),
         .delayed_reg(r1_delayed)
     );
@@ -111,7 +114,7 @@ module abr_masked_MUX #(
                 res_o_masked[i] <= 2'b0;
             end
         end
-        else begin
+        else if (en) begin
             for (int i = 0; i < WIDTH; i++) begin
                 res_o_masked[i] <= xy_and_s[i] ^ r1_delayed[i];
             end

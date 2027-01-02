@@ -40,6 +40,7 @@ module masked_barrett_redux_tb
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .x(x),
         .y(y),
         .rnd_12bit(rnd_tb[11:0]),

@@ -28,6 +28,7 @@ module masked_barrett_reduction
         input wire clk,
         input wire rst_n,
         input wire zeroize,
+        input wire en,
         input wire [1:0][MASKED_REG_SIZE-1:0] x,
         input wire [11:0] rnd_12bit,
         input wire [13:0] rnd_14bit,
@@ -106,7 +107,7 @@ module masked_barrett_reduction
                 c_reg[i] <= '0;
             end
         end 
-        else begin
+        else if (en) begin
             // Update t0 and t1 with the new values
             t[0] <= t0_plus_carry[12:0];
             t[1] <= t_int[1];
@@ -141,6 +142,7 @@ module masked_barrett_reduction
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .c_rolled(c_rolled),
         .rnd_12bit(rnd_12bit),
         .rnd_14bit(rnd_14bit),
@@ -168,7 +170,7 @@ module masked_barrett_reduction
         else if (zeroize) begin
             y <= '0;
         end
-        else begin
+        else if (en) begin
             y[0] <= MASKED_REG_SIZE'(MASKED_REG_SIZE'(y_int[0]) - rnd_24bit - MASKED_REG_SIZE'(carry_y_int_ext));
             y[1] <= MASKED_REG_SIZE'(MASKED_REG_SIZE'(y_int[1]) + rnd_24bit);
         end
