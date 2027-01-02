@@ -52,6 +52,7 @@ module abr_masked_OR
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .x({x[1], inv_x0}),
         .y({y[1], inv_y0}),
         .rnd(rnd),

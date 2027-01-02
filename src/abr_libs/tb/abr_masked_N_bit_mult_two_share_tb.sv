@@ -53,6 +53,7 @@ module abr_masked_N_bit_mult_two_share_tb;
       .clk(clk),
       .rst_n(rst_n),
       .zeroize(zeroize),
+      .en(1'b1),
       .random(random_tb),
       .x(x),
       .y(y),

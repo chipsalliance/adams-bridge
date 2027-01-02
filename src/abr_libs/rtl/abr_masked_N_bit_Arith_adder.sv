@@ -30,6 +30,7 @@
     input wire clk,                    // Clock signal
     input wire rst_n,                  // Active low reset signal
     input wire zeroize,                // Zeroize signal
+    input wire en,                     // Clock-gate enable
     input wire [1:0][WIDTH-1:0] x,     // WIDTH-bit input operand x
     input wire [1:0][WIDTH-1:0] y,     // WIDTH-bit input operand y
 
@@ -52,7 +53,7 @@
         else if (zeroize) begin
             s <= 'h0;
         end
-        else begin
+        else if (en) begin
             s <= add_res;
         end
     end

@@ -31,6 +31,7 @@
     input wire clk,             // Clock signal
     input wire rst_n,           // Active low reset signal
     input wire zeroize,         // Zeroize signal
+    input wire en,              // Clock-gate enable
     input wire [1:0] x,         // 2-share of input x
     input wire [1:0] y,         // 2-share of input y
     input wire [1:0] c_in,      // 2-share of carry input
@@ -60,6 +61,7 @@
         .clk(clk),        // Connect clk to clk
         .rst_n(rst_n),    // Connect rst_n to rst_n
         .zeroize(zeroize),// Connect zeroize to zeroize
+        .en(en),          // Connect en to en
         .x(and_opr1),     // Connect x to and_opr1
         .y(and_opr2),     // Connect y to and_opr2
         .rnd(rnd),        // Connect rnd to rnd
@@ -82,7 +84,7 @@
                 buffered_sum[i] <= 1'b0;
             end
         end
-        else begin
+        else if (en) begin
             for (int i = 0; i < 2; i++) begin
                 buffered_x[i] <= x[i];
                 buffered_sum[i] <= sum_comb[i];

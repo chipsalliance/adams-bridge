@@ -28,6 +28,7 @@ module ntt_mlkem_masked_gs_butterfly
         input wire clk,
         input wire reset_n,
         input wire zeroize,
+        input wire en,
 
         input wire [1:0][WIDTH-1:0] opu_i,
         input wire [1:0][WIDTH-1:0] opv_i,
@@ -56,6 +57,7 @@ module ntt_mlkem_masked_gs_butterfly
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .sub(1'b0),
         .u(opu_i),
         .v(opv_i),
@@ -79,6 +81,7 @@ module ntt_mlkem_masked_gs_butterfly
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(add_res_unpacked),
         .delayed_reg(add_res_unpacked_reg)
     );
@@ -98,6 +101,7 @@ module ntt_mlkem_masked_gs_butterfly
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .sub(1'b1),
         .u(opu_i),
         .v(opv_i),
@@ -118,7 +122,7 @@ module ntt_mlkem_masked_gs_butterfly
                 w_reg[i] <= 'h0;
             end
         end
-        else begin
+        else if (en) begin
             w_reg <= {opw_i, w_reg[MLKEM_MASKED_ADD_SUB_LATENCY-1:1]};
         end
     end
@@ -130,6 +134,7 @@ module ntt_mlkem_masked_gs_butterfly
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .u(sub_res),
         .v(w_reg[0]),
         .rnd({rnd_i[0], rnd_i[1], rnd_i[2], rnd_i[3], rnd_i[4]}),
@@ -144,7 +149,7 @@ module ntt_mlkem_masked_gs_butterfly
         else if (zeroize) begin
             u_o_reg <= 'h0;
         end
-        else begin
+        else if (en) begin
             u_o_reg <= add_res_reg;
         end
     end

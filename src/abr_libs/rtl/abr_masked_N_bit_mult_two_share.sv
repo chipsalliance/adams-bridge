@@ -35,6 +35,7 @@
         input wire clk,                         // Clock signal
         input wire rst_n,                       // Active low reset signal
         input wire zeroize,                     // Zeroize signal
+        input wire en,                          // Clock-gate enable
         input wire        [WIDTH-1:0] random,   // Intermediate randomness
         input wire   [1:0][WIDTH-1:0] x,        // WIDTH-bit arithmetic shares operand x
         input wire   [1:0][WIDTH-1:0] y,        // WIDTH-bit arithmetic shares operand y
@@ -68,7 +69,7 @@
                 calculation_reg[i] <= 'h0;
             end
         end
-        else begin
+        else if (en) begin
             calculation_rand[0] <= calculation[2] + random;
             calculation_rand[1] <= calculation[1] - random;
             calculation_reg[0]  <= calculation[0];
@@ -90,7 +91,7 @@
             for (int i = 0; i < WIDTH; i++)
                 z[i] <= 2'h0;
         end
-        else begin
+        else if (en) begin
             for (int i = 0; i < WIDTH; i++) begin
                 z[i][0] <= final_res[0][i];
                 z[i][1] <= final_res[1][i];

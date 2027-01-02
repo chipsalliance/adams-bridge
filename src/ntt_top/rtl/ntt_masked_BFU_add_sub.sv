@@ -29,6 +29,7 @@ module ntt_masked_BFU_add_sub
     input wire clk,
     input wire reset_n,
     input wire zeroize,
+    input wire en,
     input wire sub,
     input wire [1:0][WIDTH-1:0] u,
     input wire [1:0][WIDTH-1:0] v,
@@ -65,6 +66,7 @@ module ntt_masked_BFU_add_sub
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .x(u),
         .y(v_int),
         .s(add_res)
@@ -82,7 +84,7 @@ module ntt_masked_BFU_add_sub
                 add_res_reg[i] <= 'h0;
             end
         end
-        else begin
+        else if (en) begin
             add_res_reg <= {add_res, add_res_reg[WIDTH+4:1]};
         end
     end
@@ -104,6 +106,7 @@ module ntt_masked_BFU_add_sub
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .x(add_res_rolled),
         .rnd(rnd1),
         .rnd_for_Boolean0(rnd2),
@@ -125,7 +128,7 @@ module ntt_masked_BFU_add_sub
                 temp0[i] <= 2'b0;
             end
         end
-        else begin
+        else if (en) begin
             for (int i = 0; i < WIDTH; i++) begin
                 if (i==0) begin
                     temp0[i] <= {add_res_bool[HALF_WIDTH][1], add_res_bool[HALF_WIDTH][0]};
@@ -144,6 +147,7 @@ module ntt_masked_BFU_add_sub
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .rnd(rnd0),
         .x_boolean(temp0),
         .x_arith(add_res_arith)
@@ -177,7 +181,7 @@ module ntt_masked_BFU_add_sub
             for (int i = 0; i < WIDTH; i++)
                 res[i] <= 2'h0;
         end
-        else begin
+        else if (en) begin
             for (int i = 0; i < WIDTH; i++) begin
                 res[i] <= {add_res_reduced[1][i],add_res_reduced[0][i]};
             end

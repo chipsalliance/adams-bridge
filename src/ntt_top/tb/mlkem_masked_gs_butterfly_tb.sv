@@ -40,6 +40,7 @@ module mlkem_masked_gs_butterfly_tb
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .opu_i(opu_i),
         .opv_i(opv_i),
         .opw_i(opw_i),

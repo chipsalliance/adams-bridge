@@ -28,6 +28,7 @@ module ntt_mlkem_masked_BFU_add_sub
     input wire clk,
     input wire reset_n,
     input wire zeroize,
+    input wire en,
     input wire sub,
     input wire [1:0][WIDTH-1:0] u,
     input wire [1:0][WIDTH-1:0] v,
@@ -59,6 +60,7 @@ module ntt_mlkem_masked_BFU_add_sub
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .x(u),
         .y(v_int),
         .s(add_res)
@@ -69,6 +71,7 @@ module ntt_mlkem_masked_BFU_add_sub
         .clk(clk),
         .rst_n(reset_n),
         .zeroize(zeroize),
+        .en(en),
         .x(add_res),
         .rnd_12bit(rnd[0][11:0]),
         .rnd_14bit(rnd[1]),

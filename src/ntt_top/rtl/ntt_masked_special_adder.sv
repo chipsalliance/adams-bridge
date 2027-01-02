@@ -33,6 +33,7 @@ module ntt_masked_special_adder #(
     input wire           clk,
     input wire           rst_n,
     input wire           zeroize,
+    input wire           en,
     input logic [3*WIDTH-1:0] rnd,
     
     input  wire  [1:0] d10_0 [WIDTH2-1:0],
@@ -70,6 +71,7 @@ module ntt_masked_special_adder #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(r0_c0),
         .delayed_reg(r0_c0_delayed)
     );
@@ -82,6 +84,7 @@ module ntt_masked_special_adder #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .sub_i(1'b1),
         .x(opa_2_masked_padded),
         .y(prime),
@@ -96,6 +99,7 @@ module ntt_masked_special_adder #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .sub_i(1'b0),
         .carry0(r0_c0_delayed[WIDTH]),
         .carry1(r1_c1[WIDTH]),

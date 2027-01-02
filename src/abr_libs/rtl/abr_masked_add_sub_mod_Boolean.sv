@@ -30,6 +30,7 @@ module abr_masked_add_sub_mod_Boolean #(
     input wire           clk,
     input wire           rst_n,
     input wire           zeroize,
+    input wire           en,
     input logic [3*WIDTH-1:0] rnd,
 
     input  wire        sub_i,
@@ -86,6 +87,7 @@ module abr_masked_add_sub_mod_Boolean #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .sub_i(sub_i),
         .x(opa_i_masked_padded),
         .y(opb_i_masked_padded),
@@ -102,6 +104,7 @@ module abr_masked_add_sub_mod_Boolean #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .input_reg(r0_c0),
         .delayed_reg(r0_c0_delayed)
     );
@@ -114,6 +117,7 @@ module abr_masked_add_sub_mod_Boolean #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .sub_i(~sub_i),
         .x(opa_2_masked_padded),
         .y(prime),
@@ -128,6 +132,7 @@ module abr_masked_add_sub_mod_Boolean #(
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(en),
         .sub_i(sub_i),
         .carry0(r0_c0_delayed[WIDTH]),
         .carry1(r1_c1[WIDTH]),

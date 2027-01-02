@@ -32,6 +32,7 @@ module ntt_masked_pairwm
     input wire clk,
     input wire reset_n,
     input wire zeroize,
+    input wire en,
     input wire accumulate,
     input wire [1:0][MASKED_WIDTH-1:0] u0,
     input wire [1:0][MASKED_WIDTH-1:0] v0,
@@ -82,7 +83,7 @@ always_ff @(posedge clk or negedge reset_n) begin
             u1v0_reduced_reg[i] <= '0;
         end
     end
-    else begin
+    else if (en) begin
         u1_reg <= {u1, u1_reg[MLKEM_MASKED_MULT_LATENCY-1:1]};
         u0v0_reduced_reg <= {u0v0_reduced, u0v0_reduced_reg[MLKEM_MASKED_MULT_LATENCY-1:1]};
         u0v1_reduced_reg <= {u0v1_reduced, u0v1_reduced_reg[MLKEM_MASKED_MULT_LATENCY-1:1]};
@@ -97,6 +98,7 @@ abr_masked_N_bit_mult_two_share #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .random(MASKED_WIDTH'(rnd[1:0])),
     .x(u0),
     .y(v0),
@@ -115,6 +117,7 @@ masked_barrett_reduction masked_u0v0_redux_inst (
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(u0v0_packed),
     .rnd_12bit(rnd[0][11:0]),
     .rnd_14bit(rnd[1][13:0]),
@@ -133,6 +136,7 @@ abr_masked_N_bit_mult_two_share #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .random(MASKED_WIDTH'(rnd[2:1])),
     .x(u0),
     .y(v1),
@@ -150,6 +154,7 @@ masked_barrett_reduction masked_u0v1_redux_inst (
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(u0v1_packed),
     .rnd_12bit(rnd[1][11:0]),
     .rnd_14bit(rnd[2][13:0]),
@@ -168,6 +173,7 @@ abr_masked_N_bit_mult_two_share #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .random(MASKED_WIDTH'(rnd[3:2])),
     .x(u1),
     .y(v0),
@@ -185,6 +191,7 @@ masked_barrett_reduction masked_u1v0_redux_inst (
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(u1v0_packed),
     .rnd_12bit(rnd[2][11:0]),
     .rnd_14bit(rnd[3][13:0]),
@@ -203,6 +210,7 @@ abr_masked_N_bit_mult_two_share #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .random(MASKED_WIDTH'(rnd[4:3])),
     .x(zeta),
     .y(v1),
@@ -220,6 +228,7 @@ masked_barrett_reduction masked_zeta_v1_redux_inst (
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(zeta_v1_packed),
     .rnd_12bit(rnd[3][11:0]),
     .rnd_14bit(rnd[4][13:0]),
@@ -238,6 +247,7 @@ abr_masked_N_bit_mult_two_share #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .random(MASKED_WIDTH'(rnd[1:0])),
     .x(u1_reg[0]), //delayed by 25 clks
     .y(zeta_v1_reduced),
@@ -255,6 +265,7 @@ masked_barrett_reduction masked_u1v1_redux_inst (
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(u1v1_packed),
     .rnd_12bit(rnd[4][11:0]),
     .rnd_14bit(rnd[0][13:0]),
@@ -273,6 +284,7 @@ abr_masked_N_bit_Arith_adder #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(u0v0_reduced_reg[0]), //delayed by 25 clks
     .y(u1v1_reduced),
     .s(uv0)
@@ -284,6 +296,7 @@ abr_masked_N_bit_Arith_adder #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(u0v1_reduced_reg[0]),
     .y(u1v0_reduced_reg[0]),
     .s(uv1)
@@ -297,6 +310,7 @@ abr_masked_N_bit_Arith_adder #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(uv0),
     .y(w0),
     .s(uvw0)
@@ -307,6 +321,7 @@ masked_barrett_reduction masked_uvw0_redux_inst (
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(accumulate ? uvw0 : uv0),
     .rnd_12bit(rnd[0][11:0]),
     .rnd_14bit(rnd[1][13:0]),
@@ -323,6 +338,7 @@ abr_masked_N_bit_Arith_adder #(
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(uv1),
     .y(w1),
     .s(uvw1)
@@ -332,6 +348,7 @@ masked_barrett_reduction masked_uvw1_redux_inst (
     .clk(clk),
     .rst_n(reset_n),
     .zeroize(zeroize),
+    .en(en),
     .x(accumulate ? uvw1 : uv1),
     .rnd_12bit(rnd[1][11:0]),
     .rnd_14bit(rnd[2][13:0]),

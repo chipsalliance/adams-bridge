@@ -90,6 +90,7 @@ module ntt_masked_mult_redux46_tb;
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .rnd0_11(rnd[10:0]),
         .rnd1_11(rnd[21:11]),
         .rnd2_11(rnd[32:22]),

@@ -31,7 +31,9 @@ module ntt_masked_butterfly1x2
         input wire clk,
         input wire reset_n,
         input wire zeroize,
-        // input wire enable,
+        input wire en_mult,
+        input wire en_gs,
+        input wire en_add,
         input masked_bf_uvwi_t uvw_i,
         input [4:0][WIDTH-1:0] rnd_i,
         input mode_t mode,
@@ -71,6 +73,9 @@ module ntt_masked_butterfly1x2
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en_mult(en_mult),
+        .en_gs(en_gs),
+        .en_add(en_add),
         .opu_i(u00),
         .opv_i(v00),
         .opw_i(w00),
@@ -87,6 +92,9 @@ module ntt_masked_butterfly1x2
         .clk(clk),
         .reset_n(reset_n),
         .zeroize(zeroize),
+        .en_mult(en_mult),
+        .en_gs(en_gs),
+        .en_add(en_add),
         .opu_i(u01),
         .opv_i(v01),
         .opw_i(w01),
@@ -158,7 +166,7 @@ module ntt_masked_butterfly1x2
             u10_packed_reg <= '0;
             u11_packed_reg <= '0;
         end
-        else begin
+        else if (en_gs) begin
             uv_o.u20_o <= u10_div2;
             uv_o.u21_o <= v10_div2;
             uv_o.v20_o <= u11_div2;

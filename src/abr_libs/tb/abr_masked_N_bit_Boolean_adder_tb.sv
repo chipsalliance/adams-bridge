@@ -48,6 +48,7 @@ module abr_masked_N_bit_Boolean_adder_tb;
         .clk(clk),
         .rst_n(rst_n),
         .zeroize(zeroize),
+        .en(1'b1),
         .x(x),
         .y(y),
         .rnd(rnd),
